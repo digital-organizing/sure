@@ -361,7 +361,7 @@ class ImportTests(MappingTestCase):
         self.assertEqual(sorted(results), [11, 21, 23, 40, 52, 54, 55, 56, 62])
 
     def _visit_with_order(self, order_number: str) -> Visit:
-        owner = User.objects.create_user(username="owner", password="pw")
+        owner = User.objects.create_user(username="owner")
         tenant = Tenant.objects.create(name="Test d/o", owner=owner)
         location = Location.objects.create(tenant=tenant, name="Büro Langstrasse")
         counter = LabOrderCounter.objects.create(
@@ -477,7 +477,7 @@ class ImportTests(MappingTestCase):
         self.assertNotIn(21, plan.problems)
 
     def test_applied_import_is_kept_for_the_audit_trail(self):
-        user = User.objects.create_user(username="ahs", password="pw")
+        user = User.objects.create_user(username="ahs")
         content = self.fixed_export().save()
         plan = plan_import(content, self.laboratory)
 
@@ -549,7 +549,7 @@ class AdminTests(MappingTestCase):
     def setUp(self):
         super().setUp()
         self.user = User.objects.create_user(
-            username="ahs", password="pw", is_staff=True, is_superuser=True
+            username="ahs", is_staff=True, is_superuser=True
         )
         self._login(self.user)
 
@@ -616,7 +616,7 @@ class AdminTests(MappingTestCase):
         self.assertNotContains(response, 'name="confirm"')
 
     def test_only_managers_of_the_laboratory(self):
-        manager = User.objects.create_user(username="lab", password="pw", is_staff=True)
+        manager = User.objects.create_user(username="lab", is_staff=True)
         manager.user_permissions.set(
             Permission.objects.filter(
                 content_type__app_label="labor",

@@ -612,10 +612,9 @@ def generate_hl7_order(visit, patient_data: PatientDataSchema) -> LabOrder:
 
     # PID
     pid_id = get_pid(visit)
-    birth_year = patient_data.birth_year
-    dob = f"{birth_year}0101"
-    # Free text on our side, so it cannot be checked against a list of values.
-    sex = _escape_hl7_text(patient_data.gender, line_break=" ")
+    # Only the year is asked, the schema keeps it to four digits.
+    dob = f"{patient_data.birth_year:04d}0101"
+    sex = patient_data.sex
     last_name = "Anonym"
     first_name = pid_id
 

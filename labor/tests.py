@@ -601,9 +601,11 @@ class GroupedResultProfileTests(TestCase):
 from unittest.mock import MagicMock, patch
 
 from django.core.exceptions import ValidationError
+from django.utils import timezone
+from pydantic import ValidationError as SchemaValidationError
 
 from labor.models import FTPConnection, ImlementationChoices
-from labor.schema import PatientDataSchema
+from labor.schema import MIN_BIRTH_YEAR, PatientDataSchema
 from labor.service import generate_hl7_order
 from labor.tasks import (
     MAX_PROCESSING_ATTEMPTS,
@@ -664,7 +666,7 @@ class HL7OrderGenerationAndUploadTests(TestCase):
     def test_spm_segment_has_no_linebreaks(self):
         patient_data = PatientDataSchema(
             birth_year="1990",
-            gender="m",
+            sex="M",
             note="",
         )
         order = generate_hl7_order(self.visit, patient_data)
@@ -682,7 +684,7 @@ class HL7OrderGenerationAndUploadTests(TestCase):
     def test_separators_in_patient_data_are_escaped(self):
         patient_data = PatientDataSchema(
             birth_year=1990,
-            gender="m|x\rOBR|9|evil",
+            sex="F",
             note="line one\r\nORC|NW|999^a&b~c\\d",
         )
 
@@ -694,8 +696,6 @@ class HL7OrderGenerationAndUploadTests(TestCase):
             [line[:3] for line in lines],
             ["MSH", "PID", "PV1", "ORC", "OBR", "SPM", "SPM", "NTE"],
         )
-        pid = lines[1].split("|")
-        self.assertEqual(pid[8], "m\\F\\x OBR\\F\\9\\F\\evil")
         self.assertEqual(
             lines[-1],
             "NTE|1||line one\\.br\\ORC\\F\\NW\\F\\999\\S\\a\\T\\b\\R\\c\\E\\d",
@@ -704,13 +704,35 @@ class HL7OrderGenerationAndUploadTests(TestCase):
         self.assertEqual(order.note, patient_data.note)
 
     def test_plain_patient_data_is_unchanged(self):
-        patient_data = PatientDataSchema(birth_year=1990, gender="m", note="nüchtern")
+        patient_data = PatientDataSchema(birth_year=1990, sex="M", note="nüchtern")
 
         order = generate_hl7_order(self.visit, patient_data)
         lines = order.content.split("\n")
 
-        self.assertEqual(lines[1].split("|")[8], "m")
+        pid = lines[1].split("|")
+        self.assertEqual(pid[7], "19900101")
+        self.assertEqual(pid[8], "M")
         self.assertEqual(lines[-1], "NTE|1||nüchtern")
+
+    def test_sex_must_be_an_hl7_code(self):
+        # Free text reached the lab as "man", "male" or "123" and came back as
+        # "O" or even "F"; only the codes of HL7 table 0001 are accepted.
+        for sex in ("M", "F", "O", "U"):
+            with self.subTest(sex=sex):
+                PatientDataSchema(birth_year=1990, sex=sex)
+        for sex in ("m", "man", "male", "123", "", "M|x"):
+            with self.subTest(sex=sex), self.assertRaises(SchemaValidationError):
+                PatientDataSchema.model_validate({"birth_year": 1990, "sex": sex})
+
+    def test_birth_year_must_be_plausible(self):
+        # "200" for "2000" was sent as the date 2000101, which the lab read
+        # as 1 October 2000.
+        this_year = timezone.localdate().year
+        PatientDataSchema(birth_year=MIN_BIRTH_YEAR, sex="F")
+        PatientDataSchema(birth_year=this_year, sex="F")
+        for year in (0, 120, 200, 1234, MIN_BIRTH_YEAR - 1, this_year + 1):
+            with self.subTest(year=year), self.assertRaises(SchemaValidationError):
+                PatientDataSchema(birth_year=year, sex="F")
 
     def test_profile_clean_raises_validation_error_on_newlines(self):
         invalid_profile = TestProfile(

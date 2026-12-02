@@ -1580,13 +1580,13 @@ export type PatientDataSchema = {
      */
     birth_year: number;
     /**
-     * Gender
+     * Sex
      */
-    gender: string;
+    sex: 'M' | 'F' | 'O' | 'U';
     /**
      * Note
      */
-    note: string;
+    note?: string;
 };
 
 /**

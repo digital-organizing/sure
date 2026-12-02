@@ -708,6 +708,7 @@ class TestResultOption(models.Model):
     test_kind = models.ForeignKey(
         TestKind, on_delete=models.CASCADE, related_name="result_options"
     )
+    test_kind_id: int
     label = models.CharField(max_length=255, verbose_name=_("Label"))
     information_by_sms = models.BooleanField(
         default=False,

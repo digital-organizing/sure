@@ -39,7 +39,7 @@ a few minutes.
    "code … is missing in the sheet". Add the missing rows, or write a new sheet with
    `remap_questionnaire template` and copy the confirmed codes into it.
 3. **Check SSH access** to `debian@100.72.0.35` (it failed on 25 Nov 2026 with
-   "Permission denied (publickey)").
+   "Permission denied (publickey)", it worked on 3 Dec).
 4. **Rehearse on a copy of prod.** Restore a prod backup into a local database, run
    the dry run and the commit with the confirmed sheet, and note how long the commit
    takes (~1 million answers). Check the report:
@@ -62,6 +62,48 @@ a few minutes.
    prod since 25 Nov.
 6. **Pick a quiet time,** when no clients fill in questionnaires and no consultants
    work (see "Open sessions" below). Ask AHS for a time without testing hours.
+
+## Staging (3 Dec 2026)
+
+Done:
+
+1. **Sheets made from the databases of 3 Dec.** The servers did not have the
+   `remap_questionnaire` command yet, so `collect_rows` and `write_mapping_workbook`
+   from `sure/remap.py` ran in `manage.py shell` of each `web` container. That step
+   only reads codes and counts answers, and the workbook came back base64 over SSH.
+   - Prod: the proposal matched the fresh template row for row, nothing was added
+     since 25 Nov. `SURE_Remap_2026_prod_2026-12-03.xlsx` is the proposal with the
+     current answer counts. It still needs the confirmation of AHS.
+   - Staging: `SURE_Remap_2026_staging_2026-12-03.xlsx`, matched to the proposal as
+     described in "Before the day", step 5. Decided by hand: "I'm not sure. /
+     Questioning" (`SEDFACT-SEXUALITY` 97) → 98, "I had no sex."
+     (`SEXHEALTH-PARTNERSGENDER` 99) → 0, "Snorted and injected."
+     (`SUBSTANCEUSE-FORM` 3) → 4.
+2. **Deploy:** `dev` pushed with the remap (`54b229e1`), `0064_question_archived`
+   is applied on staging. Since then reminders, report form gender and the lab
+   prefill find no question on staging, until the commit below.
+3. **Sheet copied** into the container: `docker compose cp` fails, the containers are
+   read-only. The sheet is streamed into the tmpfs `/tmp` instead (see "On the day",
+   step 4). It is gone after a restart of the container, so stream it again after
+   every deploy.
+4. **Dry run** passed: no `WARNING` lines, report in
+   `docs/remap-2026/staging-dry-run-2026-12-03.txt` (also
+   `/home/debian/sure/staging/remap-dry-run.txt` on the server). The first attempt
+   was refused because two options got the same new code, which `apply` does not
+   allow.
+
+Open:
+
+5. **Commit** on staging:
+   ```bash
+   ssh debian@100.72.0.35
+   cd /home/debian/sure/staging
+   docker compose exec -T web python manage.py remap_questionnaire apply /tmp/remap.xlsx --commit \
+     | tee remap-commit.txt
+   ```
+   Then run the checks of "On the day", step 6 and "Checks afterwards" on staging.
+   This is the rehearsal of the commit: note how long it takes, although staging has
+   far fewer answers than prod.
 
 ## On the day
 

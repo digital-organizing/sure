@@ -134,6 +134,23 @@ class BackfillTests(SMSTestCase):
         )
         self.assertEqual(self._attributed(much_later), ("", None))
 
+    def test_second_sms_for_the_same_case_link_is_matched_too(self):
+        visit = self._visit(phone=None)
+        self._log(visit, "Case created", SENT)
+        first = self._sms(SENT + timedelta(seconds=1))
+        second = self._sms(SENT + timedelta(seconds=4))
+        later = self._sms(SENT + timedelta(minutes=5))
+
+        counts = backfill()
+
+        for sms in (first, second):
+            self.assertEqual(
+                self._attributed(sms), (SMSCategory.CASE_LINK, self.location)
+            )
+        self.assertEqual(self._attributed(later), ("", None))
+        self.assertEqual(counts["Questionnaire link"], 2)
+        self.assertEqual(counts["Unknown"], 1)
+
     def test_sms_of_another_tenant_is_not_matched(self):
         visit = self._visit()
         Visit.objects.filter(pk=visit.pk).update(reminder_sent_at=SENT)

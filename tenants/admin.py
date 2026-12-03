@@ -246,7 +246,7 @@ class ConsultantAdmin(ScopedChoicesMixin, SimpleHistoryAdmin, ModelAdmin):
         """Display locations as a comma-separated list."""
         return ", ".join(location.name for location in obj.locations.all())
 
-    display_locations.short_description = "Locations"  # ty: ignore[unresolved-attribute]
+    display_locations.short_description = "Locations"  # ty: ignore[missing-attribute]
 
 
 class ConsultantInline(ScopedChoicesMixin, TabularInline):
@@ -404,7 +404,7 @@ class APITokenAdmin(ScopedChoicesMixin, ModelAdmin):
             return "-"
         return f"{obj.name}:…{obj.token_hint}"
 
-    header.short_description = "X-Tenant-Token"  # ty: ignore[unresolved-attribute]
+    header.short_description = "X-Tenant-Token"  # ty: ignore[missing-attribute]
 
     def save_model(self, request: HttpRequest, obj: Any, form: Any, change: Any):
         super().save_model(request, obj, form, change)

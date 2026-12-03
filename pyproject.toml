@@ -102,7 +102,7 @@ exclude = ["**/migrations/**"]
 include = ["**/admin.py"]
 
 [tool.ty.overrides.rules]
-invalid-method-override = "ignore"  # unfold admin classes mixed with modeltranslation and django ones
+incompatible-method-override = "ignore"  # unfold admin classes mixed with modeltranslation and django ones
 
 [tool.bandit]
 exclude = ["migrations", "tests", "./.venv/"]

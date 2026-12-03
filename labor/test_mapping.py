@@ -496,7 +496,7 @@ class ImportTests(MappingTestCase):
             record.changes.splitlines(),
         )
         # The profile history names the import and who made it.
-        latest = self.profile(23).history.first()  # ty: ignore[unresolved-attribute]
+        latest = self.profile(23).history.first()  # ty: ignore[missing-attribute]
         self.assertEqual(
             latest.history_change_reason,
             f"Mapping import #{record.pk} (Team W mapping.xlsx)",

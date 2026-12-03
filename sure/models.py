@@ -1394,7 +1394,7 @@ class ReportFormFile(models.Model):
 
     def save(self, *args, **kwargs):
         # A newly assigned upload stays uncommitted until the storage has it.
-        pdf_replaced = bool(self.pdf) and not self.pdf._committed  # ty: ignore[unresolved-attribute]
+        pdf_replaced = bool(self.pdf) and not self.pdf._committed  # ty: ignore[missing-attribute]
         super().save(*args, **kwargs)
         if pdf_replaced:
             # The service module imports the models, so it cannot be imported at the top.

@@ -126,7 +126,7 @@ class MappingImportView(UnfoldModelAdminViewMixin, FormView):
 
         return self.render_to_response(
             self.get_context_data(
-                form=self.form_class(),
+                form=MappingImportForm(),
                 plan=plan,
                 payload=base64.b64encode(content).decode(),
                 filename=filename,

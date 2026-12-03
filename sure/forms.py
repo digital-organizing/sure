@@ -149,18 +149,18 @@ class GenerateCaseBatchForm(forms.Form):
         super().__init__(*args, **kwargs)
 
         if self.request.user.is_superuser:
-            self.fields["location"].queryset = Location.objects.all()  # ty:ignore[unresolved-attribute]
-            self.fields["questionnaire"].queryset = Questionnaire.objects.all()  # ty:ignore[unresolved-attribute]
-            self.fields["tags"].queryset = Tag.objects.all()  # ty:ignore[unresolved-attribute]
+            self.fields["location"].queryset = Location.objects.all()  # ty:ignore[missing-attribute]
+            self.fields["questionnaire"].queryset = Questionnaire.objects.all()  # ty:ignore[missing-attribute]
+            self.fields["tags"].queryset = Tag.objects.all()  # ty:ignore[missing-attribute]
         else:
             tenants = self.request.user.tenants.all()
-            self.fields["location"].queryset = Location.objects.filter(  # ty:ignore[unresolved-attribute]
+            self.fields["location"].queryset = Location.objects.filter(  # ty:ignore[missing-attribute]
                 tenant__in=tenants
             )
-            self.fields["questionnaire"].queryset = Questionnaire.objects.filter(  # ty:ignore[unresolved-attribute]
+            self.fields["questionnaire"].queryset = Questionnaire.objects.filter(  # ty:ignore[missing-attribute]
                 locations__tenant__in=tenants
             ).distinct()
-            self.fields["tags"].queryset = Tag.objects.filter(  # ty:ignore[unresolved-attribute]
+            self.fields["tags"].queryset = Tag.objects.filter(  # ty:ignore[missing-attribute]
                 available_in__tenant__in=tenants
             ).distinct()
 
@@ -262,7 +262,7 @@ class ReportCopyMappingForm(forms.Form):
 
     def __init__(self, *args, target: ReportFormFile, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["source"].queryset = ReportFormFile.objects.exclude(  # ty:ignore[unresolved-attribute]
+        self.fields["source"].queryset = ReportFormFile.objects.exclude(  # ty:ignore[missing-attribute]
             pk=target.pk
         ).select_related("form")
         self.helper = FormHelper()

@@ -119,7 +119,7 @@ def attribute_sms(messages: list[SMSMessage], events: list[Event]) -> dict:
             message
             for message in messages[start:end]
             if message not in matched
-            and message.tenant_id in (None, event.location.tenant_id)  # ty:ignore[unresolved-attribute]
+            and message.tenant_id in (None, event.location.tenant_id)
             and (event.last_digits is None or message.to[-4:] == event.last_digits)
         ]
         if candidates:

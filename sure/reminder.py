@@ -49,7 +49,7 @@ def get_reminder_date(visit: Visit) -> datetime | None:
         return None
 
     choice = reminder_answer.choices[0]
-    option = reminder_answer.question.options.filter(code=choice).first()
+    option = reminder_answer.question.options.filter(code=choice).first()  # ty: ignore[missing-attribute]
 
     if not option:
         return None

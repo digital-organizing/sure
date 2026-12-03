@@ -335,8 +335,8 @@ def get_consultant_answers_export(visit: Visit):
     lang = visit.case.language
     answers_map = {}
     for ans in all_answers:
-        if ans.question_id not in answers_map:  # type: ignore
-            answers_map[ans.question_id] = ans  # type: ignore
+        if ans.question_id not in answers_map:
+            answers_map[ans.question_id] = ans
 
     output = {}
     question: ConsultantQuestion
@@ -521,7 +521,7 @@ def _build_cohort_data(
                     "subtitle": f"Total {data['total']}",
                 },
                 "cols": [
-                    _get_col(data["counts"].get(status[0], 0), total)  # ty: ignore[unresolved-attribute]
+                    _get_col(data["counts"].get(status[0], 0), total)  # ty: ignore[missing-union-attribute]
                     for status in status_choices
                 ],
             }

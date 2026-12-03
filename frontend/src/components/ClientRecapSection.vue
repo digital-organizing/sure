@@ -50,10 +50,9 @@ const visibleQuestions = computed(() => {
       </Button>
     </div>
     <ClientRecapQuestion
-      v-for="(question, index) in visibleQuestions"
+      v-for="question in visibleQuestions"
       :key="question.id!"
       :question="question"
-      :index="index"
       ref="questions"
     />
   </div>

@@ -12,7 +12,6 @@ import MultiChoiceMultiTextQuestion from './questions/MultiChoiceMultiTextQuesti
 
 const props = defineProps<{
   question: ClientQuestionSchema
-  index?: number
   remote?: ComputedRef<ClientAnswerSchema | null>
   hideTitle: boolean
 }>()
@@ -46,7 +45,6 @@ const questionComponent = computed(() => {
   }
 })
 
-const showQuestionNumber = computed(() => props.question.code !== 'CONSULT-WISH')
 function getClientAnswer(): AnswerSchema {
   if (questionComponentRef.value?.getAnswer) {
     return questionComponentRef.value.getAnswer()
@@ -66,24 +64,15 @@ defineExpose({
 
 <template>
   <Form class="client-question">
-    <div class="question-title">
-      <div v-if="showQuestionNumber && index !== undefined" class="question-number">
-        {{ index + 1 }}
-      </div>
-      <div class="question-content">
-        <p class="question-text" v-if="!hideTitle">{{ question.question_text }}</p>
-        <component :is="questionComponent" ref="questionComponentRef" :question="question" />
-      </div>
+    <div class="question-content">
+      <p class="question-text" v-if="!hideTitle">{{ question.question_text }}</p>
+      <component :is="questionComponent" ref="questionComponentRef" :question="question" />
     </div>
   </Form>
 </template>
 
 <style scoped>
-.question-title {
-  display: flex;
-  flex-direction: row;
-  align-items: top;
-  gap: 16px;
+.question-content {
   margin-bottom: 1rem;
   margin-top: 0.5rem;
 }
@@ -97,26 +86,5 @@ defineExpose({
   line-height: 22px; /* 111.111% */
   margin-bottom: 10px;
   margin-top: 12.5px;
-}
-
-.question-content {
-  flex: 1;
-  width: calc(100% - 40px);
-}
-
-.question-number {
-  color: var(--color-ahs-white);
-  text-align: center;
-  font-family: 'Circular Std';
-  font-size: 24px;
-  font-style: normal;
-  font-weight: 700;
-  line-height: 40px;
-  border-radius: 10rem;
-  background-color: #000;
-  width: 40px;
-  height: 40px;
-  align-items: center;
-  justify-content: center;
 }
 </style>

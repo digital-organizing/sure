@@ -50,10 +50,9 @@ watch(props, () => {
   <div class="client-section-element">
     <p class="section-description">{{ props.section.description }}</p>
     <ClientQuestion
-      v-for="(question, index) in visibleQuestions"
+      v-for="question in visibleQuestions"
       :key="question.id!"
       :question="question"
-      :index="index"
       ref="questions"
       :hide-title="false"
     />

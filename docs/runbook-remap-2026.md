@@ -92,18 +92,28 @@ Done:
    was refused because two options got the same new code, which `apply` does not
    allow.
 
-Open:
+Done on staging as well:
 
-5. **Commit** on staging:
+5. **Commit** on staging at 14:30 UTC (15:30 Swiss time), took 12 seconds:
    ```bash
    ssh debian@100.72.0.35
    cd /home/debian/sure/staging
    docker compose exec -T web python manage.py remap_questionnaire apply /tmp/remap.xlsx --commit \
      | tee remap-commit.txt
    ```
-   Then run the checks of "On the day", step 6 and "Checks afterwards" on staging.
-   This is the rehearsal of the commit: note how long it takes, although staging has
-   far fewer answers than prod.
+   It ended with `Saved.` and the report is the same as the dry run
+   (`docs/remap-2026/staging-commit-2026-12-03.txt`).
+6. **Nothing left to recode:** a fresh `template` applied as a dry run changes 0 codes.
+   No `SEDFACT-` codes are left, `GENDER` and `SEX` have 1 = Woman/Female and
+   2 = Man/Male, `BIRTHYEAR` and `CONSULTANT_reminder` exist in both questionnaires,
+   and the archived `PARTNERSGENDER_2026A`, `PRACTICES_2026A` and `SUFORM_2026A` hold
+   39, 35 and 32 answers.
+
+Open: the manual checks of "Checks afterwards" on staging (test visit, lab prefill,
+report form, reminder, visit export).
+
+If the SSH login fails with "Permission denied (publickey)", the RSA key is not in
+the agent: `ssh-add ~/.ssh/id_rsa`.
 
 ## On the day
 

@@ -54,7 +54,8 @@ a few minutes.
    `--commit`, as on prod). Staging has an older questionnaire version, so its
    options were matched to the proposal by text, not by code (its PHQ-4 options are
    1-4 where prod has 0-3). Options only on staging keep their code. "Snorted and
-   injected" in VCT `SUBSTANCEUSE-FORM` is merged into 3 Injected. If staging was
+   injected" in VCT `SUBSTANCEUSE-FORM` gets the free code 4 (apply refuses to merge
+   two options into one code). The dry run passed on 3 Dec. If staging was
    edited after 3 Dec, the dry run refuses the sheet: run `template` again.
    `docs/remap-2026/SURE_Remap_2026_prod_2026-12-03.xlsx` is the proposal on a
    fresh prod template (same decisions, current answer counts); nothing was added on
@@ -80,7 +81,8 @@ Write down the times, you need them for the checks afterwards.
    Wait until it finished. **Time T0.**
 4. **Dry run** (saves nothing):
    ```bash
-   docker compose cp SURE_Remap_2026_confirmed.xlsx web:/tmp/remap.xlsx
+   # the container is read-only, /tmp is a tmpfs: stream the file in
+   docker compose exec -T web sh -c "cat > /tmp/remap.xlsx" < SURE_Remap_2026_confirmed.xlsx
    docker compose exec -T web python manage.py remap_questionnaire apply /tmp/remap.xlsx \
      | tee remap-dry-run.txt
    ```

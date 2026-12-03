@@ -475,6 +475,14 @@ class BaseQuestion(models.Model):
         ),
     )
 
+    archived = models.BooleanField(
+        default=False,
+        verbose_name=_("Archived"),
+        help_text=_(
+            "No longer asked, the question only keeps its earlier answers for the export."
+        ),
+    )
+
     class Meta:
         abstract = True
         ordering = ["order"]

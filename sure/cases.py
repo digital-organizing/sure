@@ -86,12 +86,14 @@ def annotate_latest_result(queryset: QuerySet[Test]) -> QuerySet[Test]:
 
 
 def filter_questions_for_location(queryset, excluded, included):
-    """Remove optional questions the location opted out of and extra questions it did not opt in to."""
+    """Remove archived questions, optional questions the location opted out of and extra questions it did not opt in to."""
     excluded_ids = excluded.values_list("id", flat=True)
     included_ids = included.values_list("id", flat=True)
 
-    return queryset.exclude(id__in=excluded_ids, optional_for_centers=True).filter(
-        Q(extra_for_centers=False) | Q(id__in=included_ids)
+    return (
+        queryset.filter(archived=False)
+        .exclude(id__in=excluded_ids, optional_for_centers=True)
+        .filter(Q(extra_for_centers=False) | Q(id__in=included_ids))
     )
 
 

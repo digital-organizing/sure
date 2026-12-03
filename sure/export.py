@@ -88,10 +88,10 @@ def generate_client_markdown(questionnaire: Questionnaire):
 
     sections = questionnaire.sections
     for section in sections.all():
-        client_questions = section.client_questions
+        client_questions = section.client_questions.filter(archived=False)
         if client_questions:
             md.add_section(section)
-            for question in client_questions.all():
+            for question in client_questions:
                 md.add_question(question)
 
     return md.build_pdf()
@@ -102,9 +102,9 @@ def generate_consultant_markdown(questionnaire: Questionnaire):
     md = MarkdownGenerator(questionnaire.name)
     md.add_title()
 
-    consultant_questions = questionnaire.consultant_questions
+    consultant_questions = questionnaire.consultant_questions.filter(archived=False)
     if consultant_questions:
-        for question in consultant_questions.all():
+        for question in consultant_questions:
             md.add_question(question)
 
     return md.build_pdf()

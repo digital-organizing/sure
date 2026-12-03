@@ -1,10 +1,22 @@
-"""Functions for handling questions: import from excel, get question in different language."""
+"""Functions for handling questions: import from and export to excel, get question in different language."""
 
+import io
 import logging
+import re
 
 import pandas as pd
+import xlsxwriter
+from django.conf import settings
+from django.db.models import Prefetch
 
-from sure.models import ClientQuestion, QuestionFormats, Questionnaire, Section
+from sure.models import (
+    ClientOption,
+    ClientQuestion,
+    ConsultantOption,
+    QuestionFormats,
+    Questionnaire,
+    Section,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -157,3 +169,200 @@ def import_consultant_questions(df: pd.DataFrame, questionnaire: Questionnaire):
         )
 
         create_options(row, question)
+
+
+#: Formats as AHS names them in the codebook, text inputs show up as "Allow
+#: text" on the option instead of in the format.
+EXPORT_FORMATS = {
+    QuestionFormats.SINGLE_CHOICE: "Single choice",
+    QuestionFormats.SINGLE_CHOICE_WITH_TEXT: "Single choice",
+    QuestionFormats.MULTIPLE_CHOICE: "Multiple choice",
+    QuestionFormats.MULTIPLE_CHOICE_WITH_TEXT: "Multiple choice",
+    QuestionFormats.MULTI_CHOICE_MULTI_TEXT: "Multiple choice",
+    QuestionFormats.OPEN_TEXT: "Open text",
+    QuestionFormats.LONG_TEXT: "Long text field",
+}
+VALIDATION_FORMATS = {r"^\d{4}$": "Four-digit number", r"^\d{5}$": "Five-digit number"}
+NO_SPECIALS = "-"
+EXPORT_COLUMNS = ["Nr", "Item", "Code", "Format", "Specials"]
+
+
+def _export_format(question) -> str:
+    if question.validation in VALIDATION_FORMATS:
+        return VALIDATION_FORMATS[question.validation]
+    if any(option.choices for option in question.options.all()):
+        return "Single selection from list"
+    return EXPORT_FORMATS.get(question.format, question.format)
+
+
+def _question_specials(question) -> str:
+    specials = []
+    conditions: dict[str, list[str]] = {}
+    show_for_options = (
+        question.show_for_options.all() if isinstance(question, ClientQuestion) else []
+    )
+    for option in show_for_options:
+        conditions.setdefault(option.question.code, []).append(option.code)
+    if conditions:
+        specials.append(
+            "Conditional: "
+            + " OR ".join(
+                f"{code} = {' OR '.join(codes)}" for code, codes in conditions.items()
+            )
+        )
+    if question.extra_for_centers:
+        specials.append("Opt-in for centres")
+    if question.optional_for_centers:
+        specials.append("Opt-out for centres")
+    if isinstance(question, ClientQuestion) and question.do_not_show_directly:
+        specials.append("Do not show directly")
+    if question.copy_paste:
+        specials.append("Export via temporary storage button")
+    return "; ".join(specials) or NO_SPECIALS
+
+
+def _option_specials(option) -> str:
+    specials = []
+    if option.allow_text:
+        specials.append("Allow text")
+    if option.exclusive:
+        specials.append("Exclusive")
+    if option.choices:
+        specials.append(f"List of {len(option.choices)} entries")
+    return "; ".join(specials) or NO_SPECIALS
+
+
+def _translations(obj, text_field: str, label_field: str | None) -> list[str]:
+    cells = []
+    for lang, _ in settings.LANGUAGES:
+        cells.append(getattr(obj, f"{text_field}_{lang}") or "")
+        label = getattr(obj, f"{label_field}_{lang}") if label_field else ""
+        cells.append(label or "")
+    return cells
+
+
+def _questionnaire_rows(questionnaire: Questionnaire) -> list[list[str]]:
+    """Rows of a questionnaire in the layout of the AHS codebook."""
+    rows = [["CLIENT QUESTIONNAIRE"]]
+    sections = questionnaire.sections.prefetch_related(
+        Prefetch(
+            "client_questions__options",
+            queryset=ClientOption.objects.order_by("order"),
+        ),
+        "client_questions__show_for_options__question",
+    )
+    for section_number, section in enumerate(sections, start=1):
+        title = [
+            "\n".join(
+                filter(
+                    None,
+                    [
+                        getattr(section, f"title_{lang}"),
+                        getattr(section, f"description_{lang}"),
+                    ],
+                )
+            )
+            for lang, _ in settings.LANGUAGES
+        ]
+        labels = [
+            getattr(section, f"label_{lang}") or "" for lang, _ in settings.LANGUAGES
+        ]
+        rows.append(
+            [str(section_number), "", "", "", ""]
+            + [cell for pair in zip(title, labels) for cell in pair]
+        )
+        for question_number, question in enumerate(
+            section.client_questions.all(), start=1
+        ):
+            rows.append(
+                [
+                    f"{section_number}_{question_number:02d}",
+                    question.code,
+                    "",
+                    _export_format(question),
+                    _question_specials(question),
+                    *_translations(question, "question_text", "label"),
+                ]
+            )
+            for option in question.options.all():
+                rows.append(
+                    ["", "", option.code, "", _option_specials(option)]
+                    + _translations(option, "text", "text_for_consultant")
+                )
+
+    rows.append(["CONSULTANT QUESTIONNAIRE"])
+    consultant_questions = questionnaire.consultant_questions.prefetch_related(
+        Prefetch("options", queryset=ConsultantOption.objects.order_by("order"))
+    )
+    for question_number, question in enumerate(consultant_questions, start=1):
+        rows.append(
+            [
+                str(question_number),
+                question.code,
+                "",
+                _export_format(question),
+                _question_specials(question),
+                *_translations(question, "question_text", "label"),
+            ]
+        )
+        for option in question.options.all():
+            rows.append(
+                ["", "", option.code, "", _option_specials(option)]
+                + _translations(option, "text", None)
+            )
+    return rows
+
+
+def _sheet_name(name: str, used: set[str]) -> str:
+    """Excel limits sheet names to 31 characters without []:*?/\\."""
+    base = re.sub(r"[\[\]:*?/\\]", "", name)[:31] or "Questionnaire"
+    sheet_name, counter = base, 2
+    while sheet_name.lower() in used:
+        suffix = f" ({counter})"
+        sheet_name, counter = base[: 31 - len(suffix)] + suffix, counter + 1
+    used.add(sheet_name.lower())
+    return sheet_name
+
+
+def questionnaires_workbook(questionnaires) -> bytes:
+    """Writes every questionnaire to its own sheet, in the layout of the AHS codebook."""
+    output = io.BytesIO()
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    header = workbook.add_format(
+        {"bold": True, "bg_color": "#DDDDDD", "text_wrap": True}
+    )
+    part = workbook.add_format({"bold": True, "font_size": 12})
+    section = workbook.add_format(
+        {"bold": True, "bg_color": "#EEEEEE", "text_wrap": True}
+    )
+    wrap = workbook.add_format({"text_wrap": True, "valign": "top"})
+
+    columns = list(EXPORT_COLUMNS)
+    for lang, _ in settings.LANGUAGES:
+        columns += [lang.upper(), f"{lang.upper()} Label"]
+
+    used: set[str] = set()
+    for questionnaire in questionnaires:
+        sheet = workbook.add_worksheet(_sheet_name(questionnaire.name, used))
+        sheet.write_row(0, 0, columns, header)
+        sheet.freeze_panes(1, 0)
+        sheet.set_column(0, 0, 8)
+        sheet.set_column(1, 1, 36)
+        sheet.set_column(2, 2, 6)
+        sheet.set_column(3, 3, 18)
+        sheet.set_column(4, 4, 30, wrap)
+        for lang_index in range(len(settings.LANGUAGES)):
+            first = len(EXPORT_COLUMNS) + 2 * lang_index
+            sheet.set_column(first, first, 50, wrap)
+            sheet.set_column(first + 1, first + 1, 25, wrap)
+
+        for row_index, row in enumerate(_questionnaire_rows(questionnaire), start=1):
+            if len(row) == 1:
+                sheet.write(row_index, 0, row[0], part)
+            elif not row[1] and not row[2]:
+                sheet.write_row(row_index, 0, row, section)
+            else:
+                sheet.write_row(row_index, 0, row)
+
+    workbook.close()
+    return output.getvalue()

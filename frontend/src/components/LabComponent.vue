@@ -109,7 +109,7 @@ const sexOptions = computed<{ value: LabSex; label: string }[]>(() => [
 ])
 
 // Option codes of the SEX question (sex assigned at birth).
-const SEX_BY_OPTION_CODE: Record<string, LabSex> = { '1': 'M', '2': 'F' }
+const SEX_BY_OPTION_CODE: Record<string, LabSex> = { '1': 'F', '2': 'M' }
 
 const birthYear = ref<number | null>(null)
 const sex = ref<LabSex | null>(null)
@@ -124,10 +124,10 @@ async function prefillPatientData() {
 
   // Only take over what is valid, the consultant fills in the rest. A made up
   // default would be sent to the lab as if the client had said so.
-  const year = parseInt(getValueFor('SEDFACT-BIRTHYEAR') || '', 10)
+  const year = parseInt(getValueFor('BIRTHYEAR') || '', 10)
   birthYear.value = isPlausibleBirthYear(year) ? year : null
 
-  sex.value = SEX_BY_OPTION_CODE[getOptionCodeFor('SEDFACT-SEX') || ''] ?? null
+  sex.value = SEX_BY_OPTION_CODE[getOptionCodeFor('SEX') || ''] ?? null
 }
 
 onCaseRefresh(() => {

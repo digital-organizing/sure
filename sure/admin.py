@@ -14,6 +14,7 @@ from django.http.request import HttpRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import URLPattern, path, reverse
 from django.utils.html import format_html, format_html_join
+from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 from django_agent_trust.admin import AgentSettings
 from django_celery_beat.admin import ClockedScheduleAdmin as BaseClockedScheduleAdmin
@@ -79,6 +80,7 @@ from sure.models import (
     VisitExportDownload,
     VisitStatus,
 )
+from sure.questionnaire import questionnaires_workbook
 from sure.report_forms import render_preview, sync_fields
 from sure.tasks import create_export, generate_pdf_task
 from sure.views import (
@@ -185,7 +187,12 @@ class QuestionaireAdmin(
 
     readonly_fields = ("client_pdf", "consultant_pdf")
 
-    actions_detail = ["generate_pdf_action", "duplicate_questionnaire_action"]
+    actions = ["export_xlsx"]
+    actions_detail = [
+        "generate_pdf_action",
+        "duplicate_questionnaire_action",
+        "export_xlsx_action",
+    ]
 
     fieldsets = (
         (
@@ -300,6 +307,27 @@ class QuestionaireAdmin(
         return redirect(reverse("admin:sure_questionnaire_change", args=[new_q.pk]))
 
     duplicate_questionnaire_action.allowed_permissions = ["add"]
+
+    def _xlsx_response(self, questionnaires, filename: str) -> HttpResponse:
+        response = HttpResponse(
+            questionnaires_workbook(questionnaires),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}.xlsx"'
+        return response
+
+    @action(description=_("Export as Excel"))
+    def export_xlsx(self, request, queryset):
+        return self._xlsx_response(queryset.order_by("order", "name"), "questionnaires")
+
+    @action(description=_("Export as Excel"), icon="download")
+    def export_xlsx_action(self, request, object_id):
+        questionnaire = self.get_object(request, object_id)
+        if questionnaire is None:
+            raise Http404
+        return self._xlsx_response(
+            [questionnaire], f"questionnaire_{slugify(questionnaire.name)}"
+        )
 
     def has_add_permission(self, request, *args, **kwargs):
         return super().has_add_permission(request)

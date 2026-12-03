@@ -11,7 +11,7 @@ from texts.translate import translate
 
 logger = logging.getLogger(__name__)
 
-REMINDER_QUESTION_LABEL = "REMINDER"
+REMINDER_QUESTION_LABEL = "CONSULTANT_reminder"
 
 
 def parse_duration_string(duration_str: str) -> timedelta:

@@ -95,17 +95,17 @@ def is_ticked(value) -> bool:
 class BagGenderTest(SimpleTestCase):
     def test_gender_and_sex_map_to_the_bag_categories(self):
         cases = [
-            (("1", "1"), "m"),
-            (("1", "2"), "ftm"),
-            (("1", "99"), "m"),
-            (("2", "2"), "w"),
-            (("2", "1"), "mtf"),
-            (("2", None), "w"),
-            (("3", "1"), "mtf"),
-            (("3", "2"), "ftm"),
-            (("3", "97"), None),
-            (("4", "1"), None),
-            (("99", "1"), None),
+            (("2", "2"), "m"),
+            (("2", "1"), "ftm"),
+            (("2", "97"), "m"),
+            (("1", "1"), "w"),
+            (("1", "2"), "mtf"),
+            (("1", None), "w"),
+            (("3", "2"), "mtf"),
+            (("3", "1"), "ftm"),
+            (("3", "98"), None),
+            (("96", "2"), None),
+            (("97", "2"), None),
             ((None, None), None),
         ]
         for (gender, sex), expected in cases:
@@ -159,9 +159,7 @@ class ReportFormTestCase(TestCase):
 
         questionnaire = Questionnaire.objects.create(name="Q")
         section = Section.objects.create(questionnaire=questionnaire, title="S")
-        for order, code in enumerate(
-            ["SEDFACT-GENDER", "SEDFACT-SEX", "SEDFACT-POSTCODE"]
-        ):
+        for order, code in enumerate(["GENDER", "SEX", "SEDFACT-POSTCODE"]):
             ClientQuestion.objects.create(
                 section=section, code=code, question_text=code, order=order
             )
@@ -266,8 +264,8 @@ class ReportFieldSyncTest(ReportFormTestCase):
 
 class FillReportTest(ReportFormTestCase):
     def test_fields_are_filled_from_their_sources(self):
-        self.answer("SEDFACT-GENDER", [1], ["Ein Mann"])
-        self.answer("SEDFACT-SEX", [1], ["Männlich"])
+        self.answer("GENDER", [2], ["Ein Mann"])
+        self.answer("SEX", [2], ["Männlich"])
         self.answer("SEDFACT-POSTCODE", [1], ["8004"])
         ConsultantAnswer.objects.create(
             visit=self.visit,
@@ -307,7 +305,7 @@ class FillReportTest(ReportFormTestCase):
         self.assertEqual(values["Birth"], "")
 
     def test_fields_without_data_stay_empty(self):
-        self.answer("SEDFACT-GENDER", [99], ["Das möchte ich nicht sagen."])
+        self.answer("GENDER", [97], ["Das möchte ich nicht sagen."])
         self.map_field("Gender_w", ReportSource.GENDER, value="w")
         self.map_field("Gender_m", ReportSource.GENDER, value="m")
         self.map_field("Postcode", ReportSource.CLIENT_ANSWER, "SEDFACT-POSTCODE")

@@ -32,12 +32,12 @@ from sure.models import (
     Visit,
 )
 
-GENDER_QUESTION = "SEDFACT-GENDER"
-SEX_QUESTION = "SEDFACT-SEX"
+GENDER_QUESTION = "GENDER"
+SEX_QUESTION = "SEX"
 
 # Option codes of GENDER_QUESTION and SEX_QUESTION
-MAN, WOMAN, NON_BINARY = "1", "2", "3"
-MALE, FEMALE = "1", "2"
+WOMAN, MAN, NON_BINARY = "1", "2", "3"
+FEMALE, MALE = "1", "2"
 
 # Texts stored for options without a text input
 EMPTY_ANSWER_TEXTS = {"", "-"}

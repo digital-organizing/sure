@@ -49,9 +49,16 @@ a few minutes.
      answers from before 26 May 16:39, decide with AHS whether to split it too
      (`Split at` + `Code before split` in the sheet).
 5. **Staging:** merging into `dev` deploys staging with the new code names, while
-   staging still has the old codes. Either recode staging with its own sheet (IDs
-   differ from prod: `template` on staging, fill in the new codes), or accept that
-   reminders and report form gender are broken on staging until then.
+   staging still has the old codes. Recode staging right after that deploy with
+   `docs/remap-2026/SURE_Remap_2026_staging_2026-12-03.xlsx` (dry run, then
+   `--commit`, as on prod). Staging has an older questionnaire version, so its
+   options were matched to the proposal by text, not by code (its PHQ-4 options are
+   1-4 where prod has 0-3). Options only on staging keep their code. "Snorted and
+   injected" in VCT `SUBSTANCEUSE-FORM` is merged into 3 Injected. If staging was
+   edited after 3 Dec, the dry run refuses the sheet: run `template` again.
+   `docs/remap-2026/SURE_Remap_2026_prod_2026-12-03.xlsx` is the proposal on a
+   fresh prod template (same decisions, current answer counts); nothing was added on
+   prod since 25 Nov.
 6. **Pick a quiet time,** when no clients fill in questionnaires and no consultants
    work (see "Open sessions" below). Ask AHS for a time without testing hours.
 

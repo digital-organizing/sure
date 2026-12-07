@@ -7,7 +7,7 @@ Der Spital-Modus ermöglicht es Spitälern (z. B. Inselspital), SURE ausschliess
 - **Keine Klienten-Kommunikation:** Nach dem Speichern der Resultate wird der Fall direkt als **Geschlossen** markiert; der Tab **Kommunikation** entfällt. Es werden keine Resultat-Links, Verifizierungscodes oder Erinnerungen per SMS versendet, und es findet keine Telefonnummern-Verknüpfung statt (ein optionales Fragebogen-Link-SMS *vor* dem Ausfüllen bleibt unverändert).
 - **Nur intern:** Fallnotizen und hochgeladene Dokumente sind automatisch intern und für Klientinnen/Klienten nie sichtbar.
 - **Abschlusstext für Klientinnen/Klienten:** Der Text `client-done-hospital-message` (unter **Texts** im Admin) kann bei Bedarf den Platzhalter `{case_id}` enthalten, falls die Fallnummer auf der Abschlussseite angezeigt werden soll.
-- **Datenschutzhinweis vor dem Absenden:** Direkt über dem Absenden-Button wird ein sichtbarer Datenschutzhinweis (`hospital-privacy-header` / `hospital-privacy-text` unter **Texts** im Admin) angezeigt, mit dem Klientinnen/Klienten beim Absenden einverstanden sind.
+- **Datenschutzhinweis auf der Abschlussseite:** Auf der Abschlussseite (`ClientDoneView`) wird unterhalb der Abschlussmeldung die einklappbare Datenschutz-Box mit denselben Texten wie im normalen Ablauf angezeigt (`privacy-header`, `client-phone-privacy`, `client-phone-improving-health`).
 
 ## Aktivieren / Deaktivieren (Admin)
 1. Im Admin (`/admin/`) unter **Locations** den gewünschten Standort öffnen.

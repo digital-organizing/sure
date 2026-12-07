@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ClientNavigationTop from '@/components/ClientNavigationTop.vue'
+import PrivacyPanel from '@/components/PrivacyPanel.vue'
 import IconPhone from '@/components/icons/IconPhone.vue'
 import IconRightArrow from '@/components/icons/IconRightArrow.vue'
 import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
@@ -269,16 +270,7 @@ watch(selectedConsentOption, () => {
         <p v-html="r('client-phone-lead-text')"></p>
       </div>
 
-      <Panel :toggleable="true" :collapsed="true" class="privacy-panel">
-        <template #header>
-          <h4>{{ t('privacy-header') }}</h4>
-        </template>
-        <div class="client-phone-body">
-          <p v-html="r('client-phone-privacy')" class="health-info-text"></p>
-          <br />
-          <p v-html="r('client-phone-improving-health')" class="health-info-text"></p>
-        </div>
-      </Panel>
+      <PrivacyPanel />
 
       <div class="client-phone-body">
         <p v-html="r('client-phone-identification-question')"></p>
@@ -626,20 +618,6 @@ p {
   min-width: 220px;
 }
 
-.health-info-text:first-of-type {
-  margin-top: 1rem;
-}
-
-.health-info-text:last-of-type {
-  margin-bottom: 1rem;
-}
-
-.health-info-text {
-  font-size: 1rem;
-  line-height: 1.2;
-  color: var(--color-ahs-gray-700);
-}
-
 .client-section-element:last-child {
   margin-bottom: 4rem;
 }
@@ -649,10 +627,6 @@ p {
 
 .msg {
   margin-top: 1rem;
-  margin-bottom: 1rem;
-}
-.privacy-panel {
-  width: 100%;
   margin-bottom: 1rem;
 }
 .actions {

@@ -200,6 +200,16 @@ class Location(models.Model):
         ),
     )
 
+    done_instructions = models.TextField(
+        blank=True,
+        null=True,
+        verbose_name=_("Instructions on final page"),
+        help_text=_(
+            "Optional instructions shown to clients on the final page after the questionnaire "
+            "(Markdown allowed; optional per language)."
+        ),
+    )
+
     phone_number = models.CharField(
         max_length=20,
         blank=True,

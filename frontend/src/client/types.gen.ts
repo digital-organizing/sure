@@ -1723,6 +1723,16 @@ export type AdvertisementSchema = {
 };
 
 /**
+ * DoneInstructionsSchema
+ */
+export type DoneInstructionsSchema = {
+    /**
+     * Done Instructions
+     */
+    done_instructions?: string | null;
+};
+
+/**
  * TextsSchema
  */
 export type TextsSchema = {
@@ -3780,6 +3790,32 @@ export type TenantsApiGetAdvertisementsResponses = {
 };
 
 export type TenantsApiGetAdvertisementsResponse = TenantsApiGetAdvertisementsResponses[keyof TenantsApiGetAdvertisementsResponses];
+
+export type TenantsApiGetDoneInstructionsData = {
+    body?: never;
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: {
+        /**
+         * Lang
+         */
+        lang?: string | null;
+    };
+    url: '/api/tenants/done-instructions/{case_id}';
+};
+
+export type TenantsApiGetDoneInstructionsResponses = {
+    /**
+     * OK
+     */
+    200: DoneInstructionsSchema;
+};
+
+export type TenantsApiGetDoneInstructionsResponse = TenantsApiGetDoneInstructionsResponses[keyof TenantsApiGetDoneInstructionsResponses];
 
 export type TextsApiListTextsData = {
     body?: never;

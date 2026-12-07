@@ -13,7 +13,7 @@ class AdvertisementTranslationOptions(TranslationOptions):
 
 
 class LocationTranslationOptions(TranslationOptions):
-    fields = ("reminder_text",)
+    fields = ("reminder_text", "done_instructions")
 
 
 translator.register(InformationBanner, InformationBannerTranslationOptions)

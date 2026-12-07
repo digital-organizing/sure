@@ -81,6 +81,7 @@ class LocationAdmin(
                     "address",
                     "phone_number",
                     "reminder_text",
+                    "done_instructions",
                 ),
             },
         ),

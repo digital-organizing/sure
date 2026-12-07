@@ -48,12 +48,8 @@ const { scrollToTop } = useScroll()
 const router = useRouter()
 let latestQuestionnaireRequest = 0
 
-const hospitalMode = ref(false)
 const hospitalModePromise = tenantsApiGetLocationById({ path: { case_id: props.caseId } })
-  .then((res) => {
-    hospitalMode.value = Boolean(res.data?.hospital_mode)
-    return hospitalMode.value
-  })
+  .then((res) => Boolean(res.data?.hospital_mode))
   .catch(() => false)
 
 async function loadQuestionnaire(lang: string) {
@@ -205,7 +201,6 @@ async function onSubmit() {
           :section="formStructure?.sections[formIndex]!"
           :has-next="formIndex + 1 < (formStructure?.sections.length ?? 0)"
           :has-previous="formIndex > 0"
-          :hospital-mode="hospitalMode"
         />
       </div>
       <div id="client-recap" v-else-if="formIndex === (formStructure?.sections.length ?? 0)">
@@ -218,7 +213,6 @@ async function onSubmit() {
           :has-previous="formIndex > 0"
           :form="formStructure"
           :form-index="formIndex"
-          :hospital-mode="hospitalMode"
         />
       </div>
     </div>

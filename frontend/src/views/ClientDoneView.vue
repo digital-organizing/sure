@@ -2,6 +2,7 @@
 import { tenantsApiGetLocationById } from '@/client'
 import ClientLogoFooter from '@/components/ClientLogoFooter.vue'
 import ClientLogoHeader from '@/components/ClientLogoHeader.vue'
+import PrivacyPanel from '@/components/PrivacyPanel.vue'
 import { useTexts } from '@/composables/useTexts'
 import { onMounted, ref } from 'vue'
 import { useAdvertisement } from '@/composables/useAdvertisements'
@@ -42,14 +43,16 @@ onMounted(() => {
       <h1 class="client-h1" style="margin: 0">
         {{ t('client-done-title') }}
       </h1>
-      <div
-        v-if="hospitalMode"
-        class="client-body"
-        style="margin: 0"
-        v-html="
-          f('client-done-hospital-message', [{ key: 'case_id', value: props.caseId }], true).value
-        "
-      />
+      <template v-if="hospitalMode">
+        <div
+          class="client-body"
+          style="margin: 0"
+          v-html="
+            f('client-done-hospital-message', [{ key: 'case_id', value: props.caseId }], true).value
+          "
+        />
+        <PrivacyPanel />
+      </template>
       <template v-else-if="showCaseId">
         <p class="client-body" style="margin: 0">
           {{ t('client-done-note') }}

@@ -4,15 +4,9 @@ import ClientQuestion from './ClientQuestion.vue'
 import { userAnswersStore } from '@/stores/answers'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import ClientBottomNavButtons from './ClientBottomNavButtons.vue'
-import HospitalPrivacyNotice from './HospitalPrivacyNotice.vue'
 import { useElementVisibility } from '@vueuse/core'
 
-const props = defineProps<{
-  section: SectionSchema
-  hasNext: boolean
-  hasPrevious: boolean
-  hospitalMode?: boolean
-}>()
+const props = defineProps<{ section: SectionSchema; hasNext: boolean; hasPrevious: boolean }>()
 
 const answersStore = userAnswersStore()
 const questions = ref<(typeof ClientQuestion)[]>([])
@@ -62,7 +56,6 @@ watch(props, () => {
       ref="questions"
       :hide-title="false"
     />
-    <HospitalPrivacyNotice v-if="props.hospitalMode && !props.hasNext" />
     <div class="bottom-spacer" ref="bottomSpacer"></div>
     <div class="client-bottom-button-section">
       <ClientBottomNavButtons

@@ -18,38 +18,44 @@ const props = defineProps<{
   caseId: string
 }>()
 
-const navItems = computed(() => [
-  {
-    label: t('nav-client').value,
-    routeName: 'consultant-client-answers',
-    status: 'client_submitted',
-  },
-  {
-    label: t('nav-consultant').value,
-    routeName: 'consultant-questionnaire',
-    status: 'consultant_submitted',
-  },
-  {
-    label: t('nav-tests').value,
-    routeName: 'consultant-tests',
-    status: 'tests_recorded',
-  },
-  {
-    label: t('nav-summary').value,
-    routeName: 'consultant-case-summary',
-    status: 'summary',
-  },
-  {
-    label: t('nav-results').value,
-    routeName: 'consultant-results',
-    status: 'results_recorded',
-  },
-  {
-    label: t('nav-communication').value,
-    routeName: 'consultant-communication',
-    status: 'results_sent',
-  },
-])
+const navItems = computed(() => {
+  const items = [
+    {
+      label: t('nav-client').value,
+      routeName: 'consultant-client-answers',
+      status: 'client_submitted',
+    },
+    {
+      label: t('nav-consultant').value,
+      routeName: 'consultant-questionnaire',
+      status: 'consultant_submitted',
+    },
+    {
+      label: t('nav-tests').value,
+      routeName: 'consultant-tests',
+      status: 'tests_recorded',
+    },
+    {
+      label: t('nav-summary').value,
+      routeName: 'consultant-case-summary',
+      status: 'summary',
+    },
+    {
+      label: t('nav-results').value,
+      routeName: 'consultant-results',
+      status: 'results_recorded',
+    },
+    {
+      label: t('nav-communication').value,
+      routeName: 'consultant-communication',
+      status: 'results_sent',
+    },
+  ]
+  if (visit.value?.hospital_mode) {
+    return items.filter((item) => item.routeName !== 'consultant-communication')
+  }
+  return items
+})
 
 const title = computed(() => 'Case ' + props.caseId + ' - Case View')
 
@@ -202,7 +208,10 @@ onMounted(async () => {
     case 'results_sent':
     case 'results_missed':
     case 'communication':
-      router.replace({ name: 'consultant-communication', params: { caseId: props.caseId } })
+      router.replace({
+        name: visit.value.hospital_mode ? 'consultant-case-summary' : 'consultant-communication',
+        params: { caseId: props.caseId },
+      })
       break
     default:
       router.replace({ name: 'consultant-client-answers', params: { caseId: props.caseId } })
@@ -214,6 +223,16 @@ watch(
   (newCaseId) => {
     setCaseId(newCaseId)
   },
+)
+
+watch(
+  [() => visit.value?.hospital_mode, () => router.currentRoute.value.name],
+  ([hospitalMode, routeName]) => {
+    if (hospitalMode && routeName === 'consultant-communication') {
+      router.replace({ name: 'consultant-case-summary', params: { caseId: props.caseId } })
+    }
+  },
+  { immediate: true },
 )
 </script>
 

@@ -14,7 +14,7 @@ const router = useRouter()
 const confirm = useConfirm()
 const { getText: t, formatText: f } = useTexts()
 
-const { onCaseId, updateCaseTestResults, selectedTests, freeFormTests } = useCase()
+const { visit, onCaseId, updateCaseTestResults, selectedTests, freeFormTests } = useCase()
 
 const { testCategories } = useTests()
 
@@ -136,6 +136,10 @@ function onSaveResults() {
 
 function submitResults() {
   updateCaseTestResults(results.value, notes.value, freeFormResults.value).then(() => {
+    if (visit.value?.hospital_mode) {
+      router.push({ name: 'consultant-case-summary', params: { caseId: props.caseId } })
+      return
+    }
     router.push({ name: 'consultant-communication', params: { caseId: props.caseId } })
   })
 }
@@ -229,7 +233,11 @@ function onBack() {
   <section class="case-footer">
     <Button :label="t('back').value" severity="secondary" @click="onBack()" />
 
-    <Button @click="onSaveResults">{{ t('save-results') }}</Button>
+    <Button @click="onSaveResults">{{
+      visit?.hospital_mode
+        ? t('save-results-and-close', 'Save results & close case')
+        : t('save-results')
+    }}</Button>
   </section>
 </template>
 

@@ -468,6 +468,7 @@ class CaseListingSchema(ModelSchema):
     external_id: str
     tags: list[str]
     language: str = Field(..., alias="case.language")
+    hospital_mode: bool = Field(..., alias="case.location.hospital_mode")
 
     class Meta:
         model = Visit

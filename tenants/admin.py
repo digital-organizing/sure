@@ -42,7 +42,7 @@ class LocationInline(ScopedChoicesMixin, TabularInline):
     """Inline admin for locations."""
 
     model = Location
-    fields = ["name", "phone_number", "address"]
+    fields = ["name", "phone_number", "address", "hospital_mode"]
     extra = 0
 
 
@@ -54,7 +54,8 @@ class LocationAdmin(
 ):
     """Admin for locations."""
 
-    list_display = ("name", "tenant")
+    list_display = ("name", "tenant", "hospital_mode")
+    list_filter = ("hospital_mode",)
     search_fields = ("name", "tenant__name")
 
     autocomplete_fields = ("tenant",)
@@ -75,6 +76,7 @@ class LocationAdmin(
                 "fields": (
                     "name",
                     "tenant",
+                    "hospital_mode",
                     "opening_hours",
                     "address",
                     "phone_number",

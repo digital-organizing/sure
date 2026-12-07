@@ -144,6 +144,13 @@ def send_case_link(case: Case, phone_number: str):
 
 
 def send_results_link(case: Case):
+    if case.location.hospital_mode:
+        logger.info(
+            "Skipping results link SMS for case %s (hospital mode location %s)",
+            case.human_id,
+            case.location_id,
+        )
+        return
     connection = Connection.objects.filter(case=case).first()
     if not connection:
         return
@@ -159,6 +166,8 @@ def send_results_link(case: Case):
 
 def send_token(phone_number: str, case: Case):
     """Send a verification token to the given phone number"""
+    if case.location.hospital_mode:
+        raise ValueError(translate("case-cannot-be-connected"))
 
     contact, _ = Contact.objects.get_or_create(
         phone_number=canonicalize_phone_number(phone_number),
@@ -196,6 +205,8 @@ def verify_token(token: str, phone_number: str, case: Case) -> Contact | None:
 
 def can_connect_case(case: Case) -> bool:
     """Check if a case can be connected to a client."""
+    if case.location.hospital_mode:
+        return False
     return not Connection.objects.filter(case=case).exists()
 
 
@@ -259,6 +270,8 @@ def client_can_submit(visit: Visit) -> bool:
 
 def client_can_set_key(visit: Visit) -> bool:
     """Check if the client may set the key, which follows the questionnaire."""
+    if visit.case.location.hospital_mode:
+        return False
     return (
         visit.client_submitted_at is not None and visit.status in CLIENT_OPEN_STATUSES
     )

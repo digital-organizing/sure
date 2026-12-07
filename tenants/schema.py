@@ -13,7 +13,15 @@ class TenantSchema(ModelSchema):
 class LocationSchema(ModelSchema):
     class Meta:
         model = Location
-        fields = ["id", "name", "tenant", "phone_number", "address", "opening_hours"]
+        fields = [
+            "id",
+            "name",
+            "tenant",
+            "phone_number",
+            "address",
+            "opening_hours",
+            "hospital_mode",
+        ]
 
     tenant: TenantSchema
 

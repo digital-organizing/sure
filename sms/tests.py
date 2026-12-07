@@ -75,6 +75,35 @@ class SendSMSTests(SMSTestCase):
         self.assertEqual(sms.tenant, self.tenant)
         self.assertEqual(sms.to, "XXXXXXXX4567")
 
+    @patch("sms.service._send_sms", return_value={"cost": 1})
+    def test_hospital_mode_refuses_client_communication_sms(self, send_mock):
+        self.location.hospital_mode = True
+        self.location.save(update_fields=["hospital_mode"])
+
+        for category in (
+            SMSCategory.RESULTS_LINK,
+            SMSCategory.REMINDER,
+            SMSCategory.VERIFICATION_CODE,
+        ):
+            with self.assertLogs("sms.service", level="WARNING") as logs:
+                send_sms(PHONE, "Hello", self.location, category)
+            self.assertTrue(any("hospital-mode" in entry for entry in logs.output))
+
+        send_mock.assert_not_called()
+        self.assertFalse(SMSMessage.objects.exists())
+
+    @patch("sms.service._send_sms", return_value={"cost": 1})
+    def test_hospital_mode_still_allows_case_link_sms(self, send_mock):
+        self.location.hospital_mode = True
+        self.location.save(update_fields=["hospital_mode"])
+
+        send_sms(PHONE, "Case link", self.location, SMSCategory.CASE_LINK)
+
+        send_mock.assert_called_once_with(PHONE, "Case link")
+        sms = SMSMessage.objects.get()
+        self.assertEqual(sms.category, SMSCategory.CASE_LINK)
+        self.assertEqual(sms.location, self.location)
+
 
 class BackfillTests(SMSTestCase):
     def _attributed(self, sms):

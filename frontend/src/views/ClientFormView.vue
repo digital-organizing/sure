@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { sureApiGetCaseQuestionnaire, sureApiSubmitCase, type QuestionnaireSchema } from '@/client'
+import {
+  sureApiGetCaseQuestionnaire,
+  sureApiSubmitCase,
+  tenantsApiGetLocationById,
+  type QuestionnaireSchema,
+} from '@/client'
 import ClientSection from '@/components/ClientSection.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import ClientNavigationTop from '@/components/ClientNavigationTop.vue'
@@ -43,6 +48,10 @@ const { scrollToTop } = useScroll()
 const router = useRouter()
 let latestQuestionnaireRequest = 0
 
+const hospitalModePromise = tenantsApiGetLocationById({ path: { case_id: props.caseId } })
+  .then((res) => Boolean(res.data?.hospital_mode))
+  .catch(() => false)
+
 async function loadQuestionnaire(lang: string) {
   const requestId = ++latestQuestionnaireRequest
   error.value = null
@@ -53,6 +62,13 @@ async function loadQuestionnaire(lang: string) {
 
   // response is undefined on a network error; fall through to the error handling below.
   if (response.response?.status === 302) {
+    if (await hospitalModePromise) {
+      router.replace({
+        name: 'client-done',
+        params: { caseId: props.caseId },
+      })
+      return
+    }
     router.push(`/client/${props.caseId}/phone`)
     return
   }
@@ -149,6 +165,13 @@ async function onSubmit() {
         ? detail
         : t('client-form-submit-error-alert').value,
     )
+    return
+  }
+  if (await hospitalModePromise) {
+    router.replace({
+      name: 'client-done',
+      params: { caseId: props.caseId },
+    })
     return
   }
   router.push(`/client/${props.caseId}/phone`)

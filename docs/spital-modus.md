@@ -8,6 +8,7 @@ Der Spital-Modus ermöglicht es Spitälern (z. B. Inselspital), SURE ausschliess
 - **Nur intern:** Fallnotizen und hochgeladene Dokumente sind automatisch intern und für Klientinnen/Klienten nie sichtbar.
 - **Abschlusstext für Klientinnen/Klienten:** Der Text `client-done-hospital-message` (unter **Texts** im Admin) kann bei Bedarf den Platzhalter `{case_id}` enthalten, falls die Fallnummer auf der Abschlussseite angezeigt werden soll.
 - **Datenschutzhinweis auf der Abschlussseite:** Auf der Abschlussseite (`ClientDoneView`) wird unterhalb der Abschlussmeldung die einklappbare Datenschutz-Box mit denselben Texten wie im normalen Ablauf angezeigt (`privacy-header`, `client-phone-privacy`, `client-phone-improving-health`).
+- **Standortspezifische Hinweise auf der Abschlussseite:** Für jeden Standort (mit oder ohne Spital-Modus) können unter **Locations** im Feld **Instructions on final page** optionale, mehrsprachige Hinweise im Markdown-Format hinterlegt werden, die Klientinnen/Klienten auf der Abschlussseite angezeigt werden.
 
 ## Aktivieren / Deaktivieren (Admin)
 1. Im Admin (`/admin/`) unter **Locations** den gewünschten Standort öffnen.

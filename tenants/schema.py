@@ -1,5 +1,5 @@
 from django.contrib.auth.models import User
-from ninja import Field, ModelSchema
+from ninja import Field, ModelSchema, Schema
 
 from tenants.models import Advertisement, InformationBanner, Location, Tag, Tenant
 
@@ -50,3 +50,7 @@ class AdvertisementSchema(ModelSchema):
     class Meta:
         model = Advertisement
         fields = ["id", "name", "content"]
+
+
+class DoneInstructionsSchema(Schema):
+    done_instructions: str | None = None

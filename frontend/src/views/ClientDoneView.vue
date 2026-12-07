@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tenantsApiGetLocationById } from '@/client'
+import { tenantsApiGetDoneInstructions, tenantsApiGetLocationById } from '@/client'
 import ClientLogoFooter from '@/components/ClientLogoFooter.vue'
 import ClientLogoHeader from '@/components/ClientLogoHeader.vue'
 import PrivacyPanel from '@/components/PrivacyPanel.vue'
@@ -13,15 +13,28 @@ const props = defineProps<{
   showCaseId: boolean
 }>()
 
-const { getText: t, formatText: f, onLanguageChange } = useTexts()
+const { getText: t, formatText: f, language, onLanguageChange } = useTexts()
 const { showAdvertisements, fetchAdvertisements } = useAdvertisement()
 const { renderMarkdown } = useRender()
 const hospitalMode = ref(false)
+const doneInstructions = ref<string | null>(null)
+
+async function fetchDoneInstructions() {
+  const response = await tenantsApiGetDoneInstructions({
+    path: { case_id: props.caseId },
+    query: { lang: language.value },
+  })
+  doneInstructions.value = response.data?.done_instructions?.trim()
+    ? response.data.done_instructions
+    : null
+}
 
 fetchAdvertisements(props.caseId)
+fetchDoneInstructions()
 
 onLanguageChange(() => {
   fetchAdvertisements(props.caseId)
+  fetchDoneInstructions()
 })
 
 onMounted(() => {
@@ -51,15 +64,29 @@ onMounted(() => {
             f('client-done-hospital-message', [{ key: 'case_id', value: props.caseId }], true).value
           "
         />
+        <div
+          v-if="doneInstructions"
+          class="client-body"
+          style="margin: 0"
+          v-html="renderMarkdown(doneInstructions)"
+        />
         <PrivacyPanel />
       </template>
-      <template v-else-if="showCaseId">
-        <p class="client-body" style="margin: 0">
-          {{ t('client-done-note') }}
-        </p>
-        <p id="client-done-caseid" style="margin: 0">
-          {{ props.caseId }}
-        </p>
+      <template v-else>
+        <template v-if="showCaseId">
+          <p class="client-body" style="margin: 0">
+            {{ t('client-done-note') }}
+          </p>
+          <p id="client-done-caseid" style="margin: 0">
+            {{ props.caseId }}
+          </p>
+        </template>
+        <div
+          v-if="doneInstructions"
+          class="client-body"
+          style="margin: 0"
+          v-html="renderMarkdown(doneInstructions)"
+        />
       </template>
     </div>
     <Message

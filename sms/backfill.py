@@ -102,10 +102,20 @@ def _events() -> list[Event]:
     return events
 
 
+def _fits(message: SMSMessage, event: Event) -> bool:
+    return (
+        abs(message.sent_at - event.at) <= event.window
+        and message.tenant_id in (None, event.location.tenant_id)
+        and (event.last_digits is None or message.to[-4:] == event.last_digits)
+    )
+
+
 def attribute_sms(messages: list[SMSMessage], events: list[Event]) -> dict:
     """Matches events to messages, closest in time first.
 
-    Each message is used at most once. Returns the matches as
+    Each message is used at most once. A message left over that fits an event
+    another message already took is a second SMS for the same thing, e.g. a
+    link sent twice, and gets that event too. Returns the matches as
     ``{message: event}`` without saving anything.
     """
     messages = sorted(messages, key=lambda message: message.sent_at)
@@ -118,13 +128,24 @@ def attribute_sms(messages: list[SMSMessage], events: list[Event]) -> dict:
         candidates = [
             message
             for message in messages[start:end]
-            if message not in matched
-            and message.tenant_id in (None, event.location.tenant_id)
-            and (event.last_digits is None or message.to[-4:] == event.last_digits)
+            if message not in matched and _fits(message, event)
         ]
         if candidates:
             closest = min(candidates, key=lambda m: abs(m.sent_at - event.at))
             matched[closest] = event
+
+    events = sorted(events, key=lambda event: event.at)
+    event_times = [event.at for event in events]
+    for message in messages:
+        if message in matched:
+            continue
+        start = bisect.bisect_left(event_times, message.sent_at - MATCH_WINDOW)
+        end = bisect.bisect_right(event_times, message.sent_at + MATCH_WINDOW)
+        candidates = [event for event in events[start:end] if _fits(message, event)]
+        if candidates:
+            matched[message] = min(
+                candidates, key=lambda e: abs(message.sent_at - e.at)
+            )
 
     return matched
 

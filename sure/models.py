@@ -872,6 +872,8 @@ class Visit(models.Model):
 
     @property
     def results_visible_for_client(self) -> bool:
+        if self.case.location.hospital_mode:
+            return False
         return self.status in [VisitStatus.RESULTS_SENT, VisitStatus.RESULTS_SEEN]
 
     def save(self, *args, **kwargs):

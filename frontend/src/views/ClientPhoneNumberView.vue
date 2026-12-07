@@ -9,6 +9,7 @@ import {
   sureApiResetCaseConnection,
   sureApiSendToken,
   sureApiSetCaseKey,
+  tenantsApiGetLocationById,
   type VisitLightSchema,
 } from '@/client'
 import { useRouter, onBeforeRouteLeave } from 'vue-router'
@@ -84,6 +85,15 @@ const _resolver = ({ values }: { values: Record<string, unknown> }) => {
 }
 
 onMounted(() => {
+  tenantsApiGetLocationById({ path: { case_id: props.caseId } }).then((response) => {
+    if (response.data?.hospital_mode) {
+      router.replace({
+        name: 'client-done',
+        params: { caseId: props.caseId },
+      })
+    }
+  })
+
   const savedId = localStorage.getItem('clientFormCaseId')
   if (savedId !== props.caseId) {
     localStorage.setItem('clientFormCaseId', props.caseId)

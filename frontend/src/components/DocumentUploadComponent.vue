@@ -3,13 +3,14 @@ import { sureApiGetDocumentLink } from '@/client'
 import { useCase } from '@/composables/useCase'
 import { useTexts } from '@/composables/useTexts'
 import { formatDate } from '@vueuse/core'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 // Locked while the client cannot see results at all, a document would never
 // reach them. Existing documents stay readable, e.g. the lab report.
 defineProps<{ locked?: boolean }>()
 
 const { documents, uploadDocument, setDocumentHidden, visit, error } = useCase()
+const isHospitalMode = computed(() => Boolean(visit.value?.hospital_mode))
 const { getText: t } = useTexts()
 
 const fileName = ref('')
@@ -69,7 +70,7 @@ function onSelect(event: unknown) {
           </template>
         </span>
       </div>
-      <div class="actions">
+      <div class="actions" v-if="!isHospitalMode">
         <label :for="'toggle_' + document.id!">{{
           document.hidden ? t('hidden') : t('visible')
         }}</label>
@@ -116,7 +117,14 @@ function onSelect(event: unknown) {
       {{ error }}
     </Message>
     <Message severity="info" variant="simple" size="small" v-if="!locked">
-      {{ t('document-upload-info') }}
+      {{
+        isHospitalMode
+          ? t(
+              'hospital-mode-internal-only',
+              'Hospital mode: notes and documents are internal only and are never visible to clients.',
+            )
+          : t('document-upload-info')
+      }}
     </Message>
   </Panel>
 </template>

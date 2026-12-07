@@ -1,0 +1,393 @@
+Outreach gbMSM / Client / SEDFACT-BIRTHYEAR -> BIRTHYEAR
+    option 99 -> 97
+Outreach gbMSM / Client / SEDFACT-POSTCODE -> POSTCODE_2026
+    option 99 -> 97
+Outreach gbMSM / Client / SEDFACT-BIRTHCOUNTRY -> BIRTHCOUNTRY
+Outreach gbMSM / Client / SEDFACT-RESIDENCE -> RESIDENCE
+    option 3 -> 5
+    option 4 -> 3
+    option 5 -> 4
+    option 97 -> 98
+    option 99 -> 97
+    answers 5 -> 4: 1
+    answers 97 -> 98: 1
+Outreach gbMSM / Client / SEDFACT-EDUCATION -> EDUCATION
+    option 1 -> 2
+    option 2 -> 3
+    option 3 -> 4
+    option 4 -> 1
+    answers 1 -> 2: 1
+    answers 2 -> 3: 3
+Outreach gbMSM / Client / SEDFACT-EMPLOYMENT -> EMPLOYMENT
+Outreach gbMSM / Client / SEDFACT-GENDER -> GENDER
+    option 1 -> 2
+    option 2 -> 1
+    option 4 -> 96
+    option 97 -> 98
+    option 99 -> 97
+    answers 1 -> 2: 1
+    answers 4 -> 96: 1
+Outreach gbMSM / Client / SEDFACT-SEX -> SEX
+    option 1 -> 2
+    option 2 -> 1
+    option 97 -> 98
+    option 99 -> 97
+    answers 1 -> 2: 2
+    answers 97 -> 98: 1
+    answers 99 -> 97: 1
+Outreach gbMSM / Client / SEDFACT-SEXUALITY -> SEXUALITY
+    option 6 -> 96
+    option 97 -> 98
+    option 99 -> 97
+    answers 6 -> 96: 1
+Outreach gbMSM / Client / SEXHEALTH-PARTNERSGENDER -> PARTNERSGENDER_2026
+    option 99 -> 0
+    option 97 -> 98
+Outreach gbMSM / Client / SEXHEALTH-PRACTICES -> PRACTICES_2026
+    option 97 -> 96
+    answers 97 -> 96: 1
+Outreach gbMSM / Client / SEXHEALTH-PARTNERSAMOUNT -> PARTNERSAMOUNT_2026
+    option 97 -> 98
+Outreach gbMSM / Client / SEXHEALTH-SEXWORKCLIENT -> SEXWORKCLIENT
+    option 3 -> 0
+    option 97 -> 98
+    option 99 -> 97
+Outreach gbMSM / Client / SEXHEALTH-PARTNERSMEET -> PARTNERSMEETING_2026
+    option 103 -> 3
+    option 104 -> 4
+    option 107 -> 7
+    option 109 -> 8
+    option 110 -> 9
+    option 111 -> 10
+    option 112 -> 13
+    option 113 -> 11
+    option 97 -> 96
+    option 105 -> 12
+    answers 97 -> 96: 1
+    answers 103 -> 3: 2
+    answers 104 -> 4: 2
+    answers 105 -> 12: 2
+    answers 110 -> 9: 1
+Outreach gbMSM / Client / SEXHEALTH-SEXWORKER -> SEXWORKER
+    option 3 -> 0
+    option 97 -> 98
+    option 99 -> 97
+Outreach gbMSM / Client / SEDFACT-GENITALS -> GENITALS
+    option 97 -> 98
+    option 99 -> 97
+Outreach gbMSM / Client / SEXHEALTH-SYPHILIS -> SYPHILIS
+    option 97 -> 98
+Outreach gbMSM / Client / SEXHEALTH-ANTIBIOTICSSEXHEALTH-SYPHILIS -> MEDICATION
+    option 3 -> 0
+    option 97 -> 98
+    answers 97 -> 98: 1
+Outreach gbMSM / Client / HIVSTATUS
+    option 97 -> 98
+    option 99 -> 97
+Outreach gbMSM / Client / HIVPOS-TREATMENT -> HIVPOS_TREATMENT
+    option 97 -> 98
+    option 99 -> 97
+Outreach gbMSM / Client / HIVNEG-TEST -> HIVNEG_TEST_2026
+    option 1 -> 0
+    option 2 -> 1
+    option 97 -> 98
+    answers 2 -> 1: 1
+Outreach gbMSM / Client / HIVNEG-PROTECTION -> HIVNEG_PROTECTION_2026
+    option 5 -> 0
+    option 97 -> 98
+Outreach gbMSM / Client / HIVNEG-PEP -> HIVNEG_PEP
+    option 97 -> 98
+    answers 97 -> 98: 1
+    answers 99 -> 97: 2
+Outreach gbMSM / Client / SUBSTANCEUSE-FORM -> SUFORM_2026
+    option 2 -> 3
+    option 4 -> 0
+    answers 2 -> 3: 1
+Outreach gbMSM / Client / SUBSTANCEUSE-12MPREV -> SUBSTANCEUSE_2026
+    option 19 -> 96
+    answers 19 -> 96: 1
+Outreach gbMSM / Consultant / CONSULTANT-HIV48H -> CONSULTANT_hiv48h
+Outreach gbMSM / Consultant / TOPICS -> CONSULTANT_topics_2026
+    option 3 -> 10
+    option 5 -> 4
+    option 12 -> 96
+Outreach gbMSM / Consultant / VACCINATIONSTATUS -> CONSULTANT_vaccination
+    option 6 -> 96
+Outreach gbMSM / Consultant / CONSULTANT-SYPHILIS -> CONSULTANT_syphilis
+Outreach gbMSM / Consultant / PRESCRIPTION -> CONSULTANT_measures_2026
+    option 8 -> 11
+    option 9 -> 8
+    option 10 -> 9
+    option 11 -> 96
+Outreach gbMSM / Consultant / REMINDER -> CONSULTANT_reminder
+    option 97 -> 0
+Outreach gbMSM / Consultant / CONSULTANT-TEXT -> CONSULTANT_remarks
+VCT Form / Client / CONSULT-REASONTODAY -> REASONTODAY
+    option 97 -> 96
+    option 99 -> 97
+    answers 97 -> 96: 6
+    answers 99 -> 97: 5
+VCT Form / Client / SEDFACT-BIRTHYEAR -> BIRTHYEAR
+    option 99 -> 97
+VCT Form / Client / SEDFACT-POSTCODE -> POSTCODE_2026
+    option 99 -> 97
+VCT Form / Client / SEDFACT-BIRTHCOUNTRY -> BIRTHCOUNTRY
+    option 99 -> 97
+    answers 99 -> 97: 12
+VCT Form / Client / SEDFACT-RESIDENCE -> RESIDENCE
+    option 99 -> 97
+    option 3 -> 5
+    option 4 -> 3
+    option 5 -> 4
+    option 97 -> 98
+    answers 3 -> 5: 2
+    answers 4 -> 3: 3
+    answers 99 -> 97: 2
+VCT Form / Client / SEDFACT-EDUCATION -> EDUCATION
+    option 1 -> 2
+    option 2 -> 3
+    option 3 -> 4
+    option 4 -> 1
+    option 99 -> 97
+    answers 1 -> 2: 6
+    answers 2 -> 3: 2
+    answers 3 -> 4: 18
+    answers 4 -> 1: 4
+    answers 99 -> 97: 4
+VCT Form / Client / SEDFACT-EMPLOYMENT -> EMPLOYMENT
+    option 99 -> 97
+    answers 99 -> 97: 3
+VCT Form / Client / SEDFACT-HEALTHINSURANCE -> HEALTHINSURANCE
+    option 3 -> 0
+    option 97 -> 98
+    option 99 -> 97
+    answers 3 -> 0: 2
+    answers 97 -> 98: 2
+    answers 99 -> 97: 1
+VCT Form / Client / SEDFACT-GENDER -> GENDER
+    option 1 -> 2
+    option 2 -> 1
+    option 4 -> 96
+    option 97 -> 98
+    option 99 -> 97
+    answers 1 -> 2: 13
+    answers 2 -> 1: 6
+    answers 4 -> 96: 7
+    answers 97 -> 98: 5
+    answers 99 -> 97: 1
+VCT Form / Client / SEDFACT-SEX -> SEX
+    option 1 -> 2
+    option 2 -> 1
+    option 97 -> 98
+    option 99 -> 97
+    answers 1 -> 2: 12
+    answers 2 -> 1: 6
+    answers 97 -> 98: 6
+    answers 99 -> 97: 7
+VCT Form / Client / SEDFACT-SEXUALITY -> SEXUALITY
+    option 6 -> 96
+    option 97 -> 98
+    option 99 -> 97
+    answers 97 -> 98: 3
+    answers 99 -> 97: 1
+VCT Form / Client / SEXHEALTH-PARTNERSGENDER -> PARTNERSGENDER_2026
+    option 97 -> 98
+    option 99 -> 97
+    answers 97 -> 98: 5
+    answers 99 -> 97: 5
+    39 answers before 2026-06-01 09:29 moved to the archived PARTNERSGENDER_2026A
+VCT Form / Client / SEXHEALTH-PRACTICES -> PRACTICES_2026
+    option 97 -> 96
+    option 99 -> 97
+    answers 97 -> 96: 8
+    answers 99 -> 97: 11
+    35 answers before 2026-06-01 09:30 moved to the archived PRACTICES_2026A
+VCT Form / Client / SEXHEALTH-PARTNERSAMOUNT -> PARTNERSAMOUNT_2026
+    option 97 -> 98
+    option 99 -> 97
+    answers 97 -> 98: 1
+    answers 99 -> 97: 2
+VCT Form / Client / SEXHEALTH-SEXWORKCLIENT -> SEXWORKCLIENT
+    option 3 -> 0
+    option 99 -> 97
+    option 97 -> 98
+    answers 3 -> 0: 16
+    answers 97 -> 98: 2
+    answers 99 -> 97: 2
+VCT Form / Client / SEXHEALTH-SEXWORKER -> SEXWORKER
+    option 3 -> 0
+    option 99 -> 97
+    option 97 -> 98
+    answers 3 -> 0: 20
+    answers 97 -> 98: 1
+    answers 99 -> 97: 1
+VCT Form / Client / SEDFACT-GENITALS -> GENITALS
+    option 97 -> 98
+    option 99 -> 97
+    answers 97 -> 98: 5
+    answers 99 -> 97: 4
+VCT Form / Client / SEXHEALTH-SYPHILIS -> SYPHILIS
+    option 99 -> 97
+    option 97 -> 98
+    answers 97 -> 98: 4
+    answers 99 -> 97: 3
+VCT Form / Client / SEXHEALTH-ANTIBIOTICSSEXHEALTH-SYPHILIS -> MEDICATION
+    option 3 -> 0
+    option 99 -> 97
+    option 97 -> 98
+    answers 3 -> 0: 17
+    answers 97 -> 98: 3
+    answers 99 -> 97: 4
+VCT Form / Client / SUBSTANCEUSE-FORM -> SUFORM_2026
+    option 99 -> 97
+    option 2 -> 3
+    option 3 -> 4
+    option 4 -> 0
+    option 97 -> 98
+    answers 2 -> 3: 5
+    answers 3 -> 4: 6
+    answers 4 -> 0: 11
+    answers 97 -> 98: 2
+    answers 99 -> 97: 3
+    32 answers before 2026-06-01 09:35 moved to the archived SUFORM_2026A
+VCT Form / Client / HIVSTATUS
+    option 99 -> 97
+    option 97 -> 98
+    answers 97 -> 98: 1
+    answers 99 -> 97: 3
+VCT Form / Client / HIVPOS-TREATMENT -> HIVPOS_TREATMENT
+    option 99 -> 97
+    option 97 -> 98
+    answers 97 -> 98: 2
+    answers 99 -> 97: 1
+VCT Form / Client / HIVPOS-CONSULT -> HIVPOS_CONSULT
+    option 99 -> 97
+VCT Form / Client / HIVNEG-TEST -> HIVNEG_TEST_2026
+    option 1 -> 0
+    option 2 -> 1
+    option 99 -> 97
+    option 97 -> 98
+    answers 1 -> 0: 6
+    answers 2 -> 1: 6
+    answers 97 -> 98: 1
+    answers 99 -> 97: 2
+VCT Form / Client / HIVNEG-PROTECTION -> HIVNEG_PROTECTION_2026
+    option 5 -> 0
+    option 99 -> 97
+    option 97 -> 98
+    answers 5 -> 0: 5
+    answers 97 -> 98: 4
+    answers 99 -> 97: 6
+VCT Form / Client / MENTALHEALTH-SEXLIFE -> SEXSATISFACTION
+    option 97 -> 98
+    option 99 -> 97
+    answers 99 -> 97: 6
+VCT Form / Client / MENTALHEALTH-VIOLENCE -> VIOLENCE
+    option 97 -> 98
+    option 99 -> 97
+    answers 97 -> 98: 5
+    answers 99 -> 97: 9
+VCT Form / Client / MENTALHEALTH-PHQ4-1 -> PHQ4_1
+    option 1 -> 0
+    option 2 -> 1
+    option 3 -> 2
+    option 4 -> 3
+    option 99 -> 97
+    answers 1 -> 0: 8
+    answers 2 -> 1: 7
+    answers 3 -> 2: 9
+    answers 4 -> 3: 5
+    answers 99 -> 97: 4
+VCT Form / Client / MENTALHEALTH-PHQ4-2 -> PHQ4_2
+    option 1 -> 0
+    option 2 -> 1
+    option 3 -> 2
+    option 4 -> 3
+    option 99 -> 97
+    answers 1 -> 0: 9
+    answers 2 -> 1: 6
+    answers 3 -> 2: 12
+    answers 4 -> 3: 1
+    answers 99 -> 97: 4
+VCT Form / Client / MENTALHEALTH-PHQ4-3 -> PHQ4_3
+    option 1 -> 0
+    option 4 -> 3
+    option 99 -> 97
+    option 2 -> 1
+    option 3 -> 2
+    answers 1 -> 0: 8
+    answers 2 -> 1: 6
+    answers 3 -> 2: 10
+    answers 4 -> 3: 1
+    answers 99 -> 97: 5
+VCT Form / Client / MENTALHEALTH-PHQ4-4 -> PHQ4_4
+    option 99 -> 97
+    option 1 -> 0
+    option 2 -> 1
+    option 3 -> 2
+    option 4 -> 3
+    answers 1 -> 0: 9
+    answers 2 -> 1: 7
+    answers 3 -> 2: 7
+    answers 4 -> 3: 2
+    answers 99 -> 97: 6
+VCT Form / Client / CAGE-SATISFIED -> SUSATISFACTION_2026
+    option 97 -> 98
+    option 99 -> 97
+VCT Form / Client / MENTALHEALTH-CAGEAID-1 -> CAGEAID_1
+    option 99 -> 97
+    answers 99 -> 97: 5
+VCT Form / Client / MENTALHEALTH-CAGEAID-2 -> CAGEAID_2
+    option 99 -> 97
+    answers 99 -> 97: 4
+VCT Form / Client / MENTALHEALTH-CAGEAID-3 -> CAGEAID_3
+    option 99 -> 97
+    answers 99 -> 97: 3
+VCT Form / Client / MENTALHEALTH-CAGEAID-4 -> CAGEAID_4
+    option 99 -> 97
+    answers 99 -> 97: 3
+VCT Form / Client / CONSULT-WISH -> CONSULTWISH
+    option 99 -> 97
+    answers 99 -> 97: 5
+VCT Form / Consultant / CLIENT-QUESTIONNAIRE -> CONSULTANT_questionnaire
+VCT Form / Consultant / TOPICS -> CONSULTANT_topics_2026
+    option 3 -> 10
+    option 4 -> 5
+    option 5 -> 4
+    option 6 -> 8
+    option 7 -> 11
+    option 8 -> 6
+    option 9 -> 7
+    option 10 -> 12
+    option 12 -> 96
+    option 11 -> 13
+    answers 3 -> 10: 9
+    answers 4 -> 5: 9
+    answers 5 -> 4: 8
+    answers 6 -> 8: 9
+    answers 7 -> 11: 6
+    answers 8 -> 6: 9
+    answers 9 -> 7: 6
+    answers 10 -> 12: 3
+    answers 11 -> 13: 7
+    answers 12 -> 96: 1
+VCT Form / Consultant / VACCINATIONSTATUS -> CONSULTANT_vaccination
+    option 6 -> 96
+    answers 6 -> 96: 4
+VCT Form / Consultant / PRESCRIPTION -> CONSULTANT_measures_2026
+    option 8 -> 11
+    option 9 -> 8
+    option 10 -> 9
+    option 11 -> 96
+    answers 8 -> 11: 3
+    answers 9 -> 8: 1
+    answers 10 -> 9: 2
+    answers 11 -> 96: 1
+VCT Form / Consultant / REMINDER -> CONSULTANT_reminder
+    option 97 -> 0
+    answers 97 -> 0: 5
+VCT Form / Consultant / CONSULTANT-TEXT -> CONSULTANT_remarks
+Report field Pat_Geburtsdatum: SEDFACT-BIRTHYEAR -> BIRTHYEAR
+Report field Pat_Geburtsdatum: SEDFACT-BIRTHYEAR -> BIRTHYEAR
+Report field Pat_Geburtsdatum: SEDFACT-BIRTHYEAR -> BIRTHYEAR
+Saved.

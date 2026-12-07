@@ -130,8 +130,10 @@ def get_case_questionnaire(request, pk: str):  # pylint: disable=unused-argument
             pk=visit.questionnaire.pk
         )
 
-    # Handle unauthenticated users, case submitted but key not set
-    if client_can_set_key(visit) and visit.case.key == "":
+    # Handle unauthenticated users, case submitted but key not set (or hospital mode)
+    if (client_can_set_key(visit) and visit.case.key == "") or (
+        visit.case.location.hospital_mode and visit.client_submitted_at is not None
+    ):
         return 302, {
             "success": False,
             "message": "Questionnaire already submitted, key not set",
@@ -235,6 +237,9 @@ def connect_case(request: HttpRequest, pk: str, data: ConnectSchema):
 @inject_language
 def reset_case_connection(request, pk: str):
     visit = get_case_unverified(pk)
+
+    if visit.case.location.hospital_mode:
+        raise HttpError(400, translate("case-cannot-be-connected"))
 
     if can_connect_case(visit.case):
         raise HttpError(400, translate("case-not-connected"))
@@ -523,7 +528,14 @@ def update_case_status(request, pk: str, status: str):
     if status not in dict(VisitStatus.choices):
         raise ValueError(f"Invalid status: {status}")
 
-    if status == VisitStatus.RESULTS_SENT.value:
+    if status == VisitStatus.RESULTS_SENT.value or (
+        visit.case.location.hospital_mode
+        and status
+        in {
+            VisitStatus.RESULTS_SEEN.value,
+            VisitStatus.RESULTS_MISSED.value,
+        }
+    ):
         raise ValueError(translate("cannot-set-results-sent"))
 
     with transaction.atomic():
@@ -635,7 +647,11 @@ def update_case_test_results(request, pk: str, test_results: SubmitTestResultsSc
         test.save(update_fields=["result", "result_recorded_at"])
 
     with transaction.atomic():
-        visit.status = VisitStatus.RESULTS_RECORDED
+        visit.status = (
+            VisitStatus.CLOSED
+            if visit.case.location.hospital_mode
+            else VisitStatus.RESULTS_RECORDED
+        )
         visit.save(update_fields=["status"])
     return {"success": True, "warnings": warnings}
 
@@ -652,7 +668,7 @@ def upload_document(request, pk: str, file: File[UploadedFile], name: Form[str])
         document=file,
         name=name,
         user=request.user,
-        hidden=False,
+        hidden=visit.case.location.hospital_mode,
     )
     try:
         document.full_clean()
@@ -673,6 +689,8 @@ def list_documents(request, pk: str, key: Form[str] = "", as_staff=False):
     visit = get_case(request, pk) if authenticted else get_case_unverified(pk, key)
     as_client = not authenticted or not as_staff
     if as_client:
+        if visit.case.location.hospital_mode:
+            return []
         return visit.documents.filter(hidden=False)
     return visit.documents.all()
 
@@ -681,6 +699,8 @@ def list_documents(request, pk: str, key: Form[str] = "", as_staff=False):
 def set_document_hidden(request, pk: str, doc_pk: int, hidden: Form[bool]):
     """Set document hidden status for a case."""
     visit = get_case(request, pk)
+    if visit.case.location.hospital_mode and not hidden:
+        raise HttpError(400, translate("hospital-mode-internal-only"))
     document = get_object_or_404(visit.documents, pk=doc_pk)
     document.hidden = hidden
     document.save(update_fields=["hidden"])
@@ -696,7 +716,7 @@ def get_document_link(request, pk: str, doc_pk: int, key: Form[str] = ""):
     authenticted = auth_2fa_or_trusted(request)
     visit = get_case(request, pk) if authenticted else get_case_unverified(pk, key)
     document = get_object_or_404(visit.documents, pk=doc_pk)
-    if not authenticted and document.hidden:
+    if not authenticted and (document.hidden or visit.case.location.hospital_mode):
         raise HttpError(403, "Access denied to this document")
     link = document.download_link()
     return {"link": link}
@@ -724,7 +744,11 @@ def update_case_tags(request, pk: str, tags: list[str]):
 def add_case_note(request, pk: str, content: Form[str]):
     """Add a note to a case."""
     visit = get_case(request, pk)
-    visit.notes.create(note=content, user=request.user)
+    visit.notes.create(
+        note=content,
+        user=request.user,
+        hidden=visit.case.location.hospital_mode,
+    )
     return {"success": True}
 
 
@@ -738,6 +762,8 @@ def list_case_notes(request, pk: str, key: Form[str] = "", as_staff=False):
     )
     as_client = not auth_2fa_or_trusted(request) or not as_staff
     if as_client:
+        if visit.case.location.hospital_mode:
+            return []
         return visit.notes.filter(hidden=False)
     return visit.notes.all()
 
@@ -747,6 +773,8 @@ def list_case_notes(request, pk: str, key: Form[str] = "", as_staff=False):
 def set_case_note_hidden(request, pk: str, note_pk: int, hidden: Form[bool]):
     """Set note hidden status for a case."""
     visit = get_case(request, pk)
+    if visit.case.location.hospital_mode and not hidden:
+        raise HttpError(400, translate("hospital-mode-internal-only"))
     note = get_object_or_404(visit.notes, pk=note_pk)
     note.hidden = hidden
     note.save(update_fields=["hidden"])
@@ -923,6 +951,9 @@ def get_case_status(request, pk: str, key: Form[str] = ""):
         else get_case_unverified(pk, key)
     )
 
+    if not auth_2fa_or_trusted(request) and visit.case.location.hospital_mode:
+        raise HttpError(403, translate("results-not-available"))
+
     test_results = get_test_results(visit)
 
     if test_results.filter(
@@ -1008,6 +1039,8 @@ def get_result_info(request, pk: str, key: Form[str] = ""):
 def publish_case_results(request, pk: str):
     """Publish case results to the client."""
     visit = get_case(request, pk)
+    if visit.case.location.hospital_mode:
+        raise HttpError(400, translate("cannot-publish-hospital-mode"))
     if visit.status not in [
         VisitStatus.RESULTS_INGESTED,
         VisitStatus.RESULTS_RECORDED,

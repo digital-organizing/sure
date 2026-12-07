@@ -66,6 +66,13 @@ def get_reminder_date(visit: Visit) -> datetime | None:
 
 
 def send_reminder(visit: Visit):
+    if visit.case.location.hospital_mode:
+        logger.info(
+            "Skipping reminder for visit %s (hospital mode location %s)",
+            visit.pk,
+            visit.case.location_id,
+        )
+        return
     activate(visit.case.language)
     base_text = translate("reminder-notification")
     location_text = visit.case.location.reminder_text
@@ -84,6 +91,7 @@ def find_visits_for_reminders():
         no_reminder=False,
         reminder_sent_at__isnull=True,
         case__connection__isnull=False,
+        case__location__hospital_mode=False,
     )
 
 

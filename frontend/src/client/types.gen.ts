@@ -141,10 +141,6 @@ export type ClientOptionSchema = {
  */
 export type ClientQuestionSchema = {
     /**
-     * Options
-     */
-    options: Array<ClientOptionSchema>;
-    /**
      * ID
      */
     id?: number | null;
@@ -204,16 +200,16 @@ export type ClientQuestionSchema = {
      * Do not show this question directly to the client
      */
     do_not_show_directly?: boolean;
+    /**
+     * Options
+     */
+    options: Array<ClientOptionSchema>;
 };
 
 /**
  * QuestionnaireSchema
  */
 export type QuestionnaireSchema = {
-    /**
-     * Sections
-     */
-    sections: Array<SectionSchema>;
     /**
      * ID
      */
@@ -224,16 +220,16 @@ export type QuestionnaireSchema = {
      * Name of the questionnaire
      */
     name: string;
+    /**
+     * Sections
+     */
+    sections: Array<SectionSchema>;
 };
 
 /**
  * SectionSchema
  */
 export type SectionSchema = {
-    /**
-     * Client Questions
-     */
-    client_questions: Array<ClientQuestionSchema>;
     /**
      * ID
      */
@@ -262,6 +258,10 @@ export type SectionSchema = {
      * Short label for the section
      */
     label?: string | null;
+    /**
+     * Client Questions
+     */
+    client_questions: Array<ClientQuestionSchema>;
 };
 
 /**
@@ -333,13 +333,13 @@ export type ConnectResponse = {
  */
 export type VisitLightSchema = {
     /**
-     * Location
-     */
-    location: string;
-    /**
      * Created At
      */
     created_at: string;
+    /**
+     * Location
+     */
+    location: string;
 };
 
 /**
@@ -407,10 +407,6 @@ export type ConsultantOptionSchema = {
  */
 export type ConsultantQuestionSchema = {
     /**
-     * Options
-     */
-    options: Array<ConsultantOptionSchema>;
-    /**
      * ID
      */
     id?: number | null;
@@ -458,6 +454,10 @@ export type ConsultantQuestionSchema = {
      * Use a textarea instead of a single-line input for text responses
      */
     use_textarea?: boolean;
+    /**
+     * Options
+     */
+    options: Array<ConsultantOptionSchema>;
 };
 
 /**
@@ -513,6 +513,10 @@ export type VisitDetailSchema = {
      */
     language: string;
     /**
+     * Hospital Mode
+     */
+    hospital_mode: boolean;
+    /**
      * Case
      */
     case: string;
@@ -547,14 +551,6 @@ export type VisitDetailSchema = {
  */
 export type ClientAnswerSchema = {
     /**
-     * Choices
-     */
-    choices: Array<number>;
-    /**
-     * Texts
-     */
-    texts: Array<string>;
-    /**
      * ID
      */
     id?: number | null;
@@ -562,6 +558,14 @@ export type ClientAnswerSchema = {
      * Question
      */
     question: number;
+    /**
+     * Choices
+     */
+    choices: Array<number>;
+    /**
+     * Texts
+     */
+    texts: Array<string>;
     /**
      * Created At
      */
@@ -579,14 +583,6 @@ export type ClientAnswerSchema = {
  */
 export type ConsultantAnswerSchema = {
     /**
-     * Choices
-     */
-    choices: Array<number>;
-    /**
-     * Texts
-     */
-    texts: Array<string>;
-    /**
      * ID
      */
     id?: number | null;
@@ -594,6 +590,14 @@ export type ConsultantAnswerSchema = {
      * Question
      */
     question: number;
+    /**
+     * Choices
+     */
+    choices: Array<number>;
+    /**
+     * Texts
+     */
+    texts: Array<string>;
     /**
      * Created At
      */
@@ -637,10 +641,6 @@ export type CaseHistory = {
  */
 export type FlatClientAnswerSchema = {
     /**
-     * Label
-     */
-    label: string;
-    /**
      * ID
      */
     id?: number | null;
@@ -658,6 +658,10 @@ export type FlatClientAnswerSchema = {
      * The user who recorded the answer (consultant)
      */
     user?: number | null;
+    /**
+     * Label
+     */
+    label: string;
 };
 
 /**
@@ -665,10 +669,6 @@ export type FlatClientAnswerSchema = {
  */
 export type FlatConsultantAnswerSchema = {
     /**
-     * Label
-     */
-    label: string;
-    /**
      * ID
      */
     id?: number | null;
@@ -686,17 +686,16 @@ export type FlatConsultantAnswerSchema = {
      * The user who recorded the answer (consultant)
      */
     user?: number | null;
+    /**
+     * Label
+     */
+    label: string;
 };
 
 /**
  * FlatTestResultSchema
  */
 export type FlatTestResultSchema = {
-    /**
-     * Label
-     */
-    label: string;
-    test: FlatTestSchema;
     /**
      * ID
      */
@@ -705,6 +704,7 @@ export type FlatTestResultSchema = {
      * Result Option
      */
     result_option: number;
+    test: FlatTestSchema;
     /**
      * Note
      *
@@ -721,16 +721,16 @@ export type FlatTestResultSchema = {
      * Created At
      */
     created_at: string;
+    /**
+     * Label
+     */
+    label: string;
 };
 
 /**
  * FlatTestSchema
  */
 export type FlatTestSchema = {
-    /**
-     * Label
-     */
-    label: string;
     /**
      * ID
      */
@@ -761,20 +761,16 @@ export type FlatTestSchema = {
      * Timestamp when the test was marked as deleted
      */
     deleted_at?: string | null;
+    /**
+     * Label
+     */
+    label: string;
 };
 
 /**
  * LogEntrySchema
  */
 export type LogEntrySchema = {
-    /**
-     * Created At
-     */
-    created_at: string;
-    /**
-     * Label
-     */
-    label: string;
     /**
      * ID
      */
@@ -785,6 +781,14 @@ export type LogEntrySchema = {
      * The user who performed the action
      */
     user?: number | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Label
+     */
+    label: string;
 };
 
 /**
@@ -872,14 +876,6 @@ export type TestBundleSchema = {
  */
 export type TestKindSchema = {
     /**
-     * Test Bundles
-     */
-    test_bundles: Array<TestBundleSchema>;
-    /**
-     * Result Options
-     */
-    result_options: Array<TestResultOptionSchema>;
-    /**
      * ID
      */
     id?: number | null;
@@ -903,6 +899,14 @@ export type TestKindSchema = {
      * Does this test kind need interpretation?
      */
     interpretation_needed?: boolean;
+    /**
+     * Test Bundles
+     */
+    test_bundles: Array<TestBundleSchema>;
+    /**
+     * Result Options
+     */
+    result_options: Array<TestResultOptionSchema>;
 };
 
 /**
@@ -972,14 +976,10 @@ export type TestResultSchema = {
  */
 export type TestSchema = {
     /**
-     * Results
-     */
-    results: Array<TestResultSchema>;
-    test_kind: TestKindSchema;
-    /**
      * ID
      */
     id?: number | null;
+    test_kind: TestKindSchema;
     /**
      * Note
      *
@@ -1002,6 +1002,10 @@ export type TestSchema = {
      * Timestamp when the test was marked as deleted
      */
     deleted_at?: string | null;
+    /**
+     * Results
+     */
+    results: Array<TestResultSchema>;
 };
 
 /**
@@ -1084,11 +1088,6 @@ export type TestResultInputSchema = {
  * DocumentSchema
  */
 export type DocumentSchema = {
-    user?: UserSchema | null;
-    /**
-     * Link
-     */
-    link: string;
     /**
      * ID
      */
@@ -1109,16 +1108,17 @@ export type DocumentSchema = {
      * Whether this document is hidden from clients
      */
     hidden?: boolean;
+    user?: UserSchema | null;
+    /**
+     * Link
+     */
+    link: string;
 };
 
 /**
  * UserSchema
  */
 export type UserSchema = {
-    /**
-     * Tenant
-     */
-    tenant: string;
     /**
      * ID
      */
@@ -1137,6 +1137,10 @@ export type UserSchema = {
      * Last Name
      */
     last_name?: string | null;
+    /**
+     * Tenant
+     */
+    tenant: string;
 };
 
 /**
@@ -1153,7 +1157,6 @@ export type DocumentAccessSchema = {
  * NoteSchema
  */
 export type NoteSchema = {
-    user: UserSchema;
     /**
      * ID
      */
@@ -1174,6 +1177,7 @@ export type NoteSchema = {
      * Created At
      */
     created_at: string;
+    user: UserSchema;
 };
 
 /**
@@ -1235,6 +1239,26 @@ export type Input = {
  */
 export type CaseListingSchema = {
     /**
+     * Case
+     */
+    case: string;
+    /**
+     * ID
+     */
+    id?: number | null;
+    /**
+     * Tags
+     */
+    tags: Array<string>;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
      * Location
      */
     location: string;
@@ -1251,29 +1275,13 @@ export type CaseListingSchema = {
      */
     external_id: string;
     /**
-     * Tags
-     */
-    tags: Array<string>;
-    /**
      * Language
      */
     language: string;
     /**
-     * Case
+     * Hospital Mode
      */
-    case: string;
-    /**
-     * ID
-     */
-    id?: number | null;
-    /**
-     * Status
-     */
-    status?: string;
-    /**
-     * Created At
-     */
-    created_at: string;
+    hospital_mode: boolean;
 };
 
 /**
@@ -1370,13 +1378,13 @@ export type PagedRelatedCaseSchema = {
  */
 export type RelatedCaseSchema = {
     /**
-     * Case Id
-     */
-    case_id: string;
-    /**
      * Created At
      */
     created_at: string;
+    /**
+     * Case Id
+     */
+    case_id: string;
 };
 
 /**
@@ -1400,10 +1408,6 @@ export type QuestionnaireListingSchema = {
  */
 export type TestCategorySchema = {
     /**
-     * Test Kinds
-     */
-    test_kinds: Array<TestKindSchema>;
-    /**
      * Number
      */
     number: number;
@@ -1415,6 +1419,10 @@ export type TestCategorySchema = {
      * Name
      */
     name: string;
+    /**
+     * Test Kinds
+     */
+    test_kinds: Array<TestKindSchema>;
 };
 
 /**
@@ -1458,10 +1466,6 @@ export type AvailableReportFormSchema = {
  */
 export type LaboratorySchema = {
     /**
-     * Profiles
-     */
-    profiles: Array<TestProfileSetSchema>;
-    /**
      * ID
      */
     id?: number | null;
@@ -1469,20 +1473,16 @@ export type LaboratorySchema = {
      * Name
      */
     name: string;
+    /**
+     * Profiles
+     */
+    profiles: Array<TestProfileSetSchema>;
 };
 
 /**
  * TestProfileSetSchema
  */
 export type TestProfileSetSchema = {
-    /**
-     * Materials
-     */
-    materials?: Array<string>;
-    /**
-     * Material Codes
-     */
-    material_codes?: Array<string>;
     /**
      * Test Kind
      *
@@ -1507,6 +1507,14 @@ export type TestProfileSetSchema = {
      * Label in HL7 result (OBX-3)
      */
     result_label?: string | null;
+    /**
+     * Materials
+     */
+    materials?: Array<string>;
+    /**
+     * Material Codes
+     */
+    material_codes?: Array<string>;
     /**
      * Price Vct
      *
@@ -1538,14 +1546,6 @@ export type TestProfileSetSchema = {
  */
 export type LabOrderSchema = {
     /**
-     * Codes
-     */
-    codes: Array<string>;
-    /**
-     * Materials
-     */
-    materials: Array<string>;
-    /**
      * Order Number
      */
     order_number: string;
@@ -1554,11 +1554,19 @@ export type LabOrderSchema = {
      */
     created_at: string;
     /**
+     * Codes
+     */
+    codes: Array<string>;
+    /**
      * Profiles
      *
      * List of test profiles included in the order
      */
     profiles?: Array<unknown> | null;
+    /**
+     * Materials
+     */
+    materials: Array<string>;
     /**
      * Status
      */
@@ -1593,7 +1601,6 @@ export type PatientDataSchema = {
  * LocationSchema
  */
 export type LocationSchema = {
-    tenant: TenantSchema;
     /**
      * ID
      */
@@ -1602,6 +1609,7 @@ export type LocationSchema = {
      * Name
      */
     name: string;
+    tenant: TenantSchema;
     /**
      * Phone Number
      *
@@ -1620,6 +1628,12 @@ export type LocationSchema = {
     opening_hours?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Hospital mode
+     *
+     * Disable client communication (SMS, reminders, result delivery) for this location. Cases are closed directly once results are recorded.
+     */
+    hospital_mode?: boolean;
 };
 
 /**

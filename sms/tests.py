@@ -75,6 +75,35 @@ class SendSMSTests(SMSTestCase):
         self.assertEqual(sms.tenant, self.tenant)
         self.assertEqual(sms.to, "XXXXXXXX4567")
 
+    @patch("sms.service._send_sms", return_value={"cost": 1})
+    def test_hospital_mode_refuses_client_communication_sms(self, send_mock):
+        self.location.hospital_mode = True
+        self.location.save(update_fields=["hospital_mode"])
+
+        for category in (
+            SMSCategory.RESULTS_LINK,
+            SMSCategory.REMINDER,
+            SMSCategory.VERIFICATION_CODE,
+        ):
+            with self.assertLogs("sms.service", level="WARNING") as logs:
+                send_sms(PHONE, "Hello", self.location, category)
+            self.assertTrue(any("hospital-mode" in entry for entry in logs.output))
+
+        send_mock.assert_not_called()
+        self.assertFalse(SMSMessage.objects.exists())
+
+    @patch("sms.service._send_sms", return_value={"cost": 1})
+    def test_hospital_mode_still_allows_case_link_sms(self, send_mock):
+        self.location.hospital_mode = True
+        self.location.save(update_fields=["hospital_mode"])
+
+        send_sms(PHONE, "Case link", self.location, SMSCategory.CASE_LINK)
+
+        send_mock.assert_called_once_with(PHONE, "Case link")
+        sms = SMSMessage.objects.get()
+        self.assertEqual(sms.category, SMSCategory.CASE_LINK)
+        self.assertEqual(sms.location, self.location)
+
 
 class BackfillTests(SMSTestCase):
     def _attributed(self, sms):
@@ -133,6 +162,23 @@ class BackfillTests(SMSTestCase):
             self._attributed(right_after), (SMSCategory.CASE_LINK, self.location)
         )
         self.assertEqual(self._attributed(much_later), ("", None))
+
+    def test_second_sms_for_the_same_case_link_is_matched_too(self):
+        visit = self._visit(phone=None)
+        self._log(visit, "Case created", SENT)
+        first = self._sms(SENT + timedelta(seconds=1))
+        second = self._sms(SENT + timedelta(seconds=4))
+        later = self._sms(SENT + timedelta(minutes=5))
+
+        counts = backfill()
+
+        for sms in (first, second):
+            self.assertEqual(
+                self._attributed(sms), (SMSCategory.CASE_LINK, self.location)
+            )
+        self.assertEqual(self._attributed(later), ("", None))
+        self.assertEqual(counts["Questionnaire link"], 2)
+        self.assertEqual(counts["Unknown"], 1)
 
     def test_sms_of_another_tenant_is_not_matched(self):
         visit = self._visit()

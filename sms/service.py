@@ -1,3 +1,4 @@
+import logging
 from enum import Enum
 
 import requests
@@ -6,6 +7,16 @@ from tenacity import retry, stop_after_attempt, wait_fixed
 
 from sms.models import SMSCategory, SMSMessage
 from tenants.models import Location
+
+logger = logging.getLogger(__name__)
+
+HOSPITAL_MODE_BLOCKED_CATEGORIES = frozenset(
+    {
+        SMSCategory.RESULTS_LINK,
+        SMSCategory.REMINDER,
+        SMSCategory.VERIFICATION_CODE,
+    }
+)
 
 
 class SMSUpStatus(Enum):
@@ -71,6 +82,14 @@ def send_sms(to: str, body: str, location: Location, category: SMSCategory) -> N
 
     Location and category are recorded so the usage can be billed per tenant.
     """
+    if location.hospital_mode and category in HOSPITAL_MODE_BLOCKED_CATEGORIES:
+        logger.warning(
+            "Refusing to send %s SMS for hospital-mode location %s (id=%s)",
+            category,
+            location.name,
+            location.pk,
+        )
+        return
 
     data = _send_sms(to, body)
 

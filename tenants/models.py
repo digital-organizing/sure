@@ -207,6 +207,15 @@ class Location(models.Model):
         help_text=_("Phone number displayed to clients for this location."),
     )
 
+    hospital_mode = models.BooleanField(
+        default=False,
+        verbose_name=_("Hospital mode"),
+        help_text=_(
+            "Disable client communication (SMS, reminders, result delivery) for this location. "
+            "Cases are closed directly once results are recorded."
+        ),
+    )
+
     excluded_questions = models.ManyToManyField(
         "sure.ClientQuestion",
         blank=True,

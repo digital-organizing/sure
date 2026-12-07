@@ -8,7 +8,9 @@ from texts.models import Text
 
 class HospitalModeTextsTests(TestCase):
     def test_hospital_privacy_texts_exist_and_migration_is_idempotent(self):
-        migration = importlib.import_module("texts.migrations.0005_hospital_mode")
+        migration = importlib.import_module(
+            "texts.migrations.0006_hospital_privacy_notice"
+        )
 
         for slug in ("hospital-privacy-header", "hospital-privacy-text"):
             text = Text.objects.get(slug=slug)

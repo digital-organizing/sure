@@ -41,6 +41,7 @@ declare module 'vue' {
     FreeFormResultItem: typeof import('./src/components/FreeFormResultItem.vue')['default']
     HistoryComponent: typeof import('./src/components/HistoryComponent.vue')['default']
     HistoryItem: typeof import('./src/components/HistoryItem.vue')['default']
+    HospitalPrivacyNotice: typeof import('./src/components/HospitalPrivacyNotice.vue')['default']
     IconClock: typeof import('./src/components/icons/IconClock.vue')['default']
     IconCommunity: typeof import('./src/components/icons/IconCommunity.vue')['default']
     IconDocumentation: typeof import('./src/components/icons/IconDocumentation.vue')['default']

@@ -12,8 +12,11 @@ What changes in one transaction:
 - every stored client and consultant answer, codes of removed options included
   (old 99 "Don't want to say" → 97, old 97 "Not sure" → 98)
 - report fields that refer to a question code or option codes
-- three VCT questions are split at their wording change on 1 June 2026: older answers
-  move to the archived `PARTNERSGENDER_2026A`, `PRACTICES_2026A` and `SUFORM_2026A`
+
+No question is split. Three VCT questions changed their wording on 1 June 2026
+(`PARTNERSGENDER_2026`, `PRACTICES_2026`, `SUFORM_2026`), but AHS decided on 11 Dec 2026
+to keep one variable each and note the change in the codebook instead, together with a
+general note that 2026 data is to be read with care as the first year of SURE.
 
 The release also renames the codes the app uses in its code, so **the deploy and the
 recode belong together**:
@@ -25,13 +28,16 @@ recode belong together**:
 | `BIRTHYEAR`, `SEX` | lab order prefill | `frontend/src/components/LabComponent.vue` |
 
 Between the deploy and the commit, these features find no question. Keep that gap to
-a few minutes.
+a few minutes. On the copy of prod, the dry run and the commit took about 3 minutes
+each, so the gap is about 7 minutes from the end of `migrate`.
 
 ## Before the day
 
 1. **AHS confirms the sheet.** Send `SURE_Remap_2026_proposal.xlsx`. The Note column
    explains each change and lists the open points. Save the confirmed version as
    `SURE_Remap_2026_confirmed.xlsx`.
+   - Done 11 Dec 2026: `SURE_Remap_2026_confirmed.xlsx` is
+     `SURE_Remap_2026_prod_2026-12-03.xlsx` without the three splits.
    - If AHS renames a code the app uses (table above), change it in the code too.
      The dry run warns when one of these codes would not exist.
 2. **No questionnaire edits in the admin** from the proposal until the switch. Every
@@ -40,14 +46,23 @@ a few minutes.
    `remap_questionnaire template` and copy the confirmed codes into it.
 3. **Check SSH access** to `debian@100.72.0.35` (it failed on 25 Nov 2026 with
    "Permission denied (publickey)", it worked on 3 Dec).
-4. **Rehearse on a copy of prod.** Restore a prod backup into a local database, run
-   the dry run and the commit with the confirmed sheet, and note how long the commit
-   takes (~1 million answers). Check the report:
-   - only `WARNING` lines you expect (there should be none)
-   - the split lines `… answers before 2026-06-01 … moved to the archived …`
-   - Outreach `SUBSTANCEUSE-FORM`: Outreach added "smoked" on 26 May 2026. If it has
-     answers from before 26 May 16:39, decide with AHS whether to split it too
-     (`Split at` + `Code before split` in the sheet).
+4. **Rehearse on a copy of prod** with `docs/remap-2026/rehearse-on-prod-copy.sh`
+   (how to run it is at its top). It restores a nightly backup from the restic
+   repository `sure` into a throwaway Postgres on appserver, so the data stays on the
+   servers, and runs the new image against it: `migrate`, the dry run and the commit
+   with the confirmed sheet, with the time each takes (~1 million answers). Keep its
+   reports (`rehearsal-dry-run.txt`, `rehearsal-commit.txt`) to compare tonight's
+   with. Check the report:
+   - only `WARNING:` lines you expect (there should be none; Django's `WARNINGS:`
+     header for `axes.W006` at the top is printed by every `manage.py` call)
+   - no `moved to the archived` lines, nothing is split
+
+   **Done on 11 Dec 2026**, with backup snapshot `e8d14d02` (11 Dec, 01:21 UTC) and
+   image `9759ae3a` (`dev`): restore without errors, 23 migrations in 23 s, dry run
+   3 min 16 s, commit 3 min 15 s, no `WARNING:` lines, nothing split, commit report
+   equal to the dry run, 0 codes left afterwards. Reports in `docs/remap-2026/`:
+   `rehearsal-migrate.txt`, `rehearsal-dry-run.txt`, `rehearsal-commit.txt`.
+   Tonight's reports should match them apart from the answer counts.
 5. **Staging:** merging into `dev` deploys staging with the new code names, while
    staging still has the old codes. Recode staging right after that deploy with
    `docs/remap-2026/SURE_Remap_2026_staging_2026-12-03.xlsx` (dry run, then
@@ -109,8 +124,11 @@ Done on staging as well:
    and the archived `PARTNERSGENDER_2026A`, `PRACTICES_2026A` and `SUFORM_2026A` hold
    39, 35 and 32 answers.
 
-Open: the manual checks of "Checks afterwards" on staging (test visit, lab prefill,
-report form, reminder, visit export).
+The manual checks of "Checks afterwards" on staging are done.
+
+Staging was recoded with the splits, before AHS decided against them, so its export
+still has the three `_2026A` columns while prod will not. That is test data and stays
+as it is.
 
 If the SSH login fails with "Permission denied (publickey)", the RSA key is not in
 the agent: `ssh-add ~/.ssh/id_rsa`.
@@ -119,9 +137,18 @@ the agent: `ssh-add ~/.ssh/id_rsa`.
 
 Write down the times, you need them for the checks afterwards.
 
-1. **Backup** the prod database. The compose stack has no database service, so use
-   the usual backup of the database behind `DATABASE_URL` in `sure/prod`. Make sure
-   it finished and can be read before going on.
+1. **Backup** the prod database. The nightly backup on `maintenance` (sure-infra,
+   "The backup") can be started by hand, so the snapshot is from just before the
+   switch:
+   ```bash
+   ssh debian@maintenance
+   sudo systemctl start sure-backup        # waits until it finished
+   sudo journalctl -u sure-backup -n 3 -o cat   # "all parts ok"
+   sudo bash -c 'set -a; . /etc/sure-backup/backup.env; set +a;
+     restic snapshots --host maintenance --path /postgres.psql.sure.dump --latest 1'
+   ```
+   Note the snapshot ID and check its time. Restoring it is described under
+   "Restoring" in sure-infra's README.
 2. **Copy the sheet to the server:**
    ```bash
    scp SURE_Remap_2026_confirmed.xlsx debian@100.72.0.35:/home/debian/sure/prod/
@@ -130,7 +157,9 @@ Write down the times, you need them for the checks afterwards.
    ```
 3. **Deploy:** merge into `main`. The GitHub action pulls the images, restarts the
    stack and runs `migrate` (adds the `archived` field, `0064_question_archived`).
-   Wait until it finished. **Time T0.**
+   Wait until it finished. **Time T0.** The action starts the new containers before
+   `migrate`, and prod has 24 migrations to catch up since June, so expect errors in
+   Sentry for that minute.
 4. **Dry run** (saves nothing):
    ```bash
    # the container is read-only, /tmp is a tmpfs: stream the file in
@@ -162,8 +191,7 @@ Write down the times, you need them for the checks afterwards.
 In the admin:
 
 - **Questionnaires → Export as Excel** (VCT and Outreach) and compare with the
-  codebook: codes, option codes, the three archived `_2026A` questions are not in the
-  questionnaire but still exist in the admin.
+  codebook: codes and option codes, and no `_2026A` questions.
 - **Test visit** at a test location, in VCT and in Outreach:
   - fill in the questionnaire, e.g. gender "Woman" and sex "Female", check in the
     admin that the answers are stored as `1`
@@ -172,8 +200,7 @@ In the admin:
   - close the visit with a reminder (e.g. 2 weeks) and check that the reminder is
     scheduled
 - **Visit export** for the day of the test visit: columns are called `GENDER_codes`,
-  `CONSULTANT_reminder_codes`, …, and the `_2026A` columns are filled for visits
-  before June.
+  `CONSULTANT_reminder_codes`, ….
 - celery and web logs show no errors since T0.
 
 ### Open sessions
@@ -207,9 +234,10 @@ the consultant or the client, or correct them in the admin.
 
 - **Before the commit:** nothing to do. The dry run saves nothing.
 - **Commit fails:** the transaction is rolled back, the data is unchanged. The app
-  already uses the new names, so fix the sheet and commit soon, or roll back the
-  deploy (revert the merge on `main`). Migration `0064` only adds a field and can
-  stay.
+  already uses the new names, so fix the sheet and commit soon. Reverting the merge
+  on `main` alone is **not** a way back: prod skips from June to this release, and
+  `tenants/0030_hash_api_tokens` drops the plain API tokens, which the old code still
+  reads. Going back to the old code needs the backup from step 1.
 - **After the commit:** there is no automatic way back. The old codes are not stored
   anywhere else, and merged codes cannot be told apart. Either
   - fix forward with another sheet (`template`, change the codes, `apply`), or
@@ -224,6 +252,10 @@ the consultant or the client, or correct them in the admin.
 - Send AHS the points to fix in their codebook (variant columns, formats, the
   duplicate option 0 in `HIVNEG_PROTECTION_2026`, 3_04 used twice, missing Exclusive
   flags, opt-in for centres).
+- Codebook, as agreed with AHS on 11 Dec 2026: a comment on `PARTNERSGENDER_2026`,
+  `PRACTICES_2026` and `SUFORM_2026` about the wording change on 1 June, a general
+  note that 2026 data is to be read with care as the first year of SURE, and the
+  other statements coded 0 listed under 0 in "Fixed Codes".
 - Fix the typos in the questionnaire texts in the admin ("collegue", "Gender
   idenity"). Text changes are fine, but codes of answered options must not be changed
   in the admin any more: a change of meaning gets a new code.

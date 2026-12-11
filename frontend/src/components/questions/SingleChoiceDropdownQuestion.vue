@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RadioButton, Select } from 'primevue'
 import {
   type ClientAnswerSchema,
@@ -19,24 +19,43 @@ const props = defineProps<{
 
 const { answer, updateAnswer } = useQuestionAnswer(props.question, props.remote, props.consultant)
 const { getText: t } = useTexts()
-const selectedChoice = computed<string | null>({
-  get() {
-    return answer.value.choices[0]?.code || null
+
+// The option picked with the radio buttons. Kept apart from the answer, because an
+// option with a drop-down is only an answer once an entry of the drop-down is chosen;
+// until then its text is the placeholder ("Please select:"), which must not be stored.
+const picked = ref<string | null>(answer.value.choices[0]?.code || null)
+watch(
+  () => answer.value.choices[0]?.code,
+  (code) => {
+    if (code) picked.value = code
   },
-  set(newChoice: string | null) {
-    if (newChoice !== null) {
-      const option = props.question.options?.find((opt) => opt.code == newChoice)
-      let text = option?.text || ''
+)
 
-      // Use dropdown selection if available
-      if (option?.choices && dropdownSelections.value[newChoice]) {
-        text = dropdownSelections.value[newChoice]
-      }
-
-      updateAnswer([newChoice], [text])
+function storeAnswer(code: string | null, selections: Record<string, string>) {
+  const option = code === null ? undefined : props.question.options?.find((opt) => opt.code == code)
+  if (!option || code === null) {
+    updateAnswer([], [])
+    return
+  }
+  if (option.choices && option.choices.length > 0) {
+    const selection = selections[code]
+    if (selection) {
+      updateAnswer([code], [selection])
     } else {
       updateAnswer([], [])
     }
+    return
+  }
+  updateAnswer([code], [option.text || ''])
+}
+
+const selectedChoice = computed<string | null>({
+  get() {
+    return picked.value
+  },
+  set(newChoice: string | null) {
+    picked.value = newChoice
+    storeAnswer(newChoice, dropdownSelections.value)
   },
 })
 const dropdownSelections = computed<Record<string, string>>({
@@ -55,16 +74,8 @@ const dropdownSelections = computed<Record<string, string>>({
     return selections
   },
   set(newSelections: Record<string, string>) {
-    if (selectedChoice.value !== null) {
-      const option = props.question.options?.find((opt) => opt.code == selectedChoice.value)
-      let text = option?.text || ''
-
-      // Use dropdown selection if available
-      if (option?.choices && newSelections[selectedChoice.value]) {
-        text = newSelections[selectedChoice.value]!
-      }
-
-      updateAnswer([selectedChoice.value], [text])
+    if (picked.value !== null) {
+      storeAnswer(picked.value, newSelections)
     }
   },
 })
@@ -78,9 +89,10 @@ function getAnswer() {
   return answer.value
 }
 
-if (props.question.options.length === 1) {
-  // Preselect the only available option
-  selectedChoice.value = props.question.options[0]!.code || null
+if (props.question.options.length === 1 && picked.value === null) {
+  // Preselect the only available option, which shows its drop-down. Nothing is
+  // stored until an entry of the drop-down is chosen.
+  picked.value = props.question.options[0]!.code || null
 }
 defineExpose({
   getAnswer,

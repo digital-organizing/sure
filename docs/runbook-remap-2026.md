@@ -133,6 +133,28 @@ as it is.
 If the SSH login fails with "Permission denied (publickey)", the RSA key is not in
 the agent: `ssh-add ~/.ssh/id_rsa`.
 
+## Prod (11 Dec 2026)
+
+Done in the evening, following "On the day" below. Prod had no answers after 17:42.
+
+1. **Backup:** snapshot `708e270d` at 20:26 UTC, `all parts ok`, 154.8 MiB.
+   `maintenance` did not resolve by name over Tailscale, its address `100.70.155.74` did.
+2. **Sheet** on the server, same sha256 as `SURE_Remap_2026_confirmed.xlsx`.
+3. **Deploy:** PR #156 merged at 21:31 Swiss time (`09721ce5`). `migrate` applied the
+   same 23 migrations as the rehearsal. **T0 = 21:37:31** Swiss time.
+4. **Dry run:** 3 min 13 s, no `WARNING:` lines, nothing split. Same 77 questions and
+   codes as the rehearsal, only the order of some `option` lines differs; 227,982
+   answers recoded, 654 more than the rehearsal, no count lower.
+5. **Commit:** 3 min 9 s, `Saved.`, report equal to the dry run. **T1 = 21:45:37** Swiss time.
+6. **Nothing left to recode:** 0. No `SEDFACT-` or `_2026A` codes; `GENDER`, `SEX`,
+   `BIRTHYEAR` and `CONSULTANT_reminder` exist in VCT and Outreach, gender 1 = Woman,
+   sex 1 = Female.
+7. **Open sessions:** no answers at all between T0 and T1, none after T1 on older
+   visits. No errors in the web and celery logs since T0.
+
+Reports: `docs/remap-2026/prod-dry-run-2026-12-11.txt`, `prod-commit-2026-12-11.txt`
+(also `remap-dry-run.txt` and `remap-commit.txt` in `/home/debian/sure/prod`).
+
 ## On the day
 
 Write down the times, you need them for the checks afterwards.
@@ -256,6 +278,23 @@ the consultant or the client, or correct them in the admin.
   `PRACTICES_2026` and `SUFORM_2026` about the wording change on 1 June, a general
   note that 2026 data is to be read with care as the first year of SURE, and the
   other statements coded 0 listed under 0 in "Fixed Codes".
+- The questionnaire export of prod after the switch, compared with the codebook
+  (11 Dec 2026): every code and option code matches; these differences remain, to
+  settle with AHS:
+  - in the questionnaires, not in the codebook: `SYPHILIS` and `CONSULTANT_remarks`
+    (both), `CONSULTANT_hiv48h` and `CONSULTANT_syphilis` (Outreach)
+  - in the codebook, not asked: `HEALTHINSURANCE`, `SUSATISFACTION_2026` and
+    `CONSULTANT_questionnaire` in Outreach; option 0 "None of the above" in
+    `CONSULTANT_topics_2026` and `CONSULTANT_measures_2026` (both), option 10
+    "Referral to another service" in `CONSULTANT_measures_2026` (both); Outreach
+    topics offers only 1, 2, 4, 10 and 96. New options can be added in the admin,
+    their codes have no answers yet.
+  - `CONSULTANT_tags` is the visit's `tags` column in the visit export, not a question
+  - text: Outreach `PARTNERSMEETING_2026` 3 says "LGBTQ+ community centre", the
+    codebook "LGBTQ+ centre"
+- **To do:** add a codebook sheet to the visit export (the questionnaires in the
+  layout of `questionnaires_workbook` in `sure/questionnaire.py`), so an export
+  explains its own codes.
 - Fix the typos in the questionnaire texts in the admin ("collegue", "Gender
   idenity"). Text changes are fine, but codes of answered options must not be changed
   in the admin any more: a change of meaning gets a new code.

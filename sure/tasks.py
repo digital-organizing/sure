@@ -3,6 +3,7 @@ import time
 from datetime import timedelta
 
 import polars as pl
+import xlsxwriter
 from celery import shared_task
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -12,6 +13,7 @@ from django.utils import timezone
 from sure.cases import get_export_dict
 from sure.export import generate_pdfs
 from sure.models import Questionnaire
+from sure.questionnaire import write_questionnaire_sheets
 from sure.reminder import send_reminders
 
 from .models import ExportStatus, TestKind, Visit, VisitExport, VisitStatus
@@ -51,6 +53,25 @@ def close_seen_task():
     return f"Closed {counter} visits from RESULTS_SEEN to CLOSED."
 
 
+#: Name of the sheet with the visits, kept as polars names it so that readers
+#: of earlier exports that refer to the sheet by name keep working.
+VISITS_SHEET = "Sheet1"
+CODEBOOK_PREFIX = "Codebook "
+
+
+def visit_export_workbook(df: pl.DataFrame, questionnaires) -> bytes:
+    """The visits on the first sheet, followed by a codebook sheet for each
+    questionnaire, so the export explains its own codes."""
+    output = io.BytesIO()
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    df.write_excel(workbook=workbook, worksheet=VISITS_SHEET)
+    write_questionnaire_sheets(
+        workbook, questionnaires, used={VISITS_SHEET.lower()}, prefix=CODEBOOK_PREFIX
+    )
+    workbook.close()
+    return output.getvalue()
+
+
 @shared_task
 def create_export(export_id: int) -> None:
 
@@ -71,6 +92,11 @@ def create_export(export_id: int) -> None:
     export.status = ExportStatus.IN_PROGRESS
     export.total_visits = queryset.count()
     export.save(update_fields=["status", "total_visits"])
+
+    # The questionnaires of the exported visits, for the codebook sheets
+    questionnaires = Questionnaire.objects.filter(
+        pk__in=queryset.values("questionnaire_id")
+    ).order_by("order", "name")
 
     # Optimization: prefetch all needed relations
     queryset = (
@@ -105,11 +131,8 @@ def create_export(export_id: int) -> None:
         export.save(update_fields=["progress"])
 
     df = pl.DataFrame(records, infer_schema_length=None)
-    # Store the dataframe as excel in export.file
-
-    # Store the dataframe as excel in export.file
     buffer = io.BytesIO()
-    df.write_excel(buffer)
+    buffer.write(visit_export_workbook(df, questionnaires))
     buffer.seek(0)
 
     now = timezone.now()

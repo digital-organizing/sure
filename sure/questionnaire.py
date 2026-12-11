@@ -201,7 +201,11 @@ def _question_specials(question) -> str:
     show_for_options = (
         question.show_for_options.all() if isinstance(question, ClientQuestion) else []
     )
-    for option in show_for_options:
+    # Sorted in Python: the relation has no order, and the prefetch would be lost
+    # by order_by, so the export would differ from run to run.
+    for option in sorted(
+        show_for_options, key=lambda o: (o.question.order, o.order, o.pk)
+    ):
         conditions.setdefault(option.question.code, []).append(option.code)
     if conditions:
         specials.append(
@@ -324,10 +328,15 @@ def _sheet_name(name: str, used: set[str]) -> str:
     return sheet_name
 
 
-def questionnaires_workbook(questionnaires) -> bytes:
-    """Writes every questionnaire to its own sheet, in the layout of the AHS codebook."""
-    output = io.BytesIO()
-    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+def write_questionnaire_sheets(
+    workbook: xlsxwriter.Workbook,
+    questionnaires,
+    used: set[str] | None = None,
+    prefix: str = "",
+) -> None:
+    """Adds a sheet per questionnaire to the workbook, in the layout of the AHS
+    codebook. `used` holds the lower-case names of sheets already in the workbook."""
+    used = set() if used is None else used
     header = workbook.add_format(
         {"bold": True, "bg_color": "#DDDDDD", "text_wrap": True}
     )
@@ -341,9 +350,10 @@ def questionnaires_workbook(questionnaires) -> bytes:
     for lang, _ in settings.LANGUAGES:
         columns += [lang.upper(), f"{lang.upper()} Label"]
 
-    used: set[str] = set()
     for questionnaire in questionnaires:
-        sheet = workbook.add_worksheet(_sheet_name(questionnaire.name, used))
+        sheet = workbook.add_worksheet(
+            _sheet_name(f"{prefix}{questionnaire.name}", used)
+        )
         sheet.write_row(0, 0, columns, header)
         sheet.freeze_panes(1, 0)
         sheet.set_column(0, 0, 8)
@@ -364,5 +374,11 @@ def questionnaires_workbook(questionnaires) -> bytes:
             else:
                 sheet.write_row(row_index, 0, row)
 
+
+def questionnaires_workbook(questionnaires) -> bytes:
+    """Writes every questionnaire to its own sheet, in the layout of the AHS codebook."""
+    output = io.BytesIO()
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    write_questionnaire_sheets(workbook, questionnaires)
     workbook.close()
     return output.getvalue()

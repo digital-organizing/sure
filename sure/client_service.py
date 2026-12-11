@@ -21,8 +21,10 @@ from .models import (
     Case,
     Client,
     ClientAnswer,
+    ClientOption,
     Connection,
     ConsentChoice,
+    ConsultantOption,
     Contact,
     Questionnaire,
     Visit,
@@ -277,12 +279,50 @@ def client_can_set_key(visit: Visit) -> bool:
     )
 
 
+def _drop_dropdown_placeholders(
+    answers: list[AnswerSchema], option_model: type[ClientOption | ConsultantOption]
+) -> list[AnswerSchema]:
+    """Remove choices of a drop-down option that carry no entry of the drop-down.
+
+    An option with a drop-down (e.g. the country of birth) stores the chosen entry
+    as its text. Without a choice, older frontends sent the option's own text, the
+    placeholder "Please select:", which then looked like an answer. Such a choice is
+    no answer, so it is dropped; an answer left without choices is stored as empty.
+    """
+    question_ids = {answer.questionId for answer in answers}
+    placeholders: dict[tuple[int, str], set[str]] = {}
+    for option in option_model.objects.filter(question_id__in=question_ids):
+        languages = [code for code, _ in settings.LANGUAGES]
+        if not any(getattr(option, f"choices_{lang}", None) for lang in languages):
+            continue
+        texts = {
+            (getattr(option, f"text_{lang}", None) or "").strip() for lang in languages
+        }
+        placeholders[option.question_id, str(option.code)] = texts | {"", "-"}
+
+    if not placeholders:
+        return answers
+    return [
+        AnswerSchema(
+            questionId=answer.questionId,
+            choices=[
+                choice
+                for choice in answer.choices
+                if (choice.text or "").strip()
+                not in placeholders.get((answer.questionId, str(choice.code)), set())
+            ],
+        )
+        for answer in answers
+    ]
+
+
 def record_client_answers(
     visit: Visit, answers: list[AnswerSchema], user: User | None = None
 ):
     """Record answers for a visit."""
     if user is None and not client_can_submit(visit):
         raise ValueError("The client can no longer record answers for this visit")
+    answers = _drop_dropdown_placeholders(answers, ClientOption)
 
     current_answers = (
         visit.client_answers.all()
@@ -331,6 +371,7 @@ def _compare_lists(list1: list, list2: list) -> bool:
 
 def record_consultant_answers(visit: Visit, answers: list[AnswerSchema], user: User):
     """Record consultant answers for a visit."""
+    answers = _drop_dropdown_placeholders(answers, ConsultantOption)
     warnings = []
     if visit.status != VisitStatus.CLIENT_SUBMITTED:
         warnings.append(

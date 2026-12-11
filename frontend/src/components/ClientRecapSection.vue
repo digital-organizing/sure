@@ -21,17 +21,7 @@ const answersStore = userAnswersStore()
 const questions = ref<(typeof ClientQuestion)[]>([])
 
 const visibleQuestions = computed(() => {
-  return props.section.client_questions.filter((q) => {
-    if (!q.show_for_options || q.show_for_options.length === 0) {
-      return true
-    }
-    for (const option of q.show_for_options) {
-      if (answersStore.isOptionSelected(option)) {
-        return true
-      }
-    }
-    return false
-  })
+  return props.section.client_questions.filter((q) => answersStore.isQuestionVisible(q))
 })
 </script>
 

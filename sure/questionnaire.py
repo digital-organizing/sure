@@ -207,13 +207,25 @@ def _question_specials(question) -> str:
         show_for_options, key=lambda o: (o.question.order, o.order, o.pk)
     ):
         conditions.setdefault(option.question.code, []).append(option.code)
+    clauses = []
     if conditions:
-        specials.append(
-            "Conditional: "
-            + " OR ".join(
+        clauses.append(
+            " OR ".join(
                 f"{code} = {' OR '.join(codes)}" for code, codes in conditions.items()
             )
         )
+    if isinstance(question, ClientQuestion):
+        for condition in sorted(question.conditions.all(), key=lambda c: c.pk):
+            values = [
+                option.code
+                for option in sorted(condition.options.all(), key=lambda o: o.order)
+            ] + list(condition.entries)
+            operator = "≠" if condition.negate else "="
+            clauses.append(
+                f"{condition.depends_on.code} {operator} {' OR '.join(values)}"
+            )
+    if clauses:
+        specials.append("Conditional: " + " AND ".join(clauses))
     if question.extra_for_centers:
         specials.append("Opt-in for centres")
     if question.optional_for_centers:
@@ -254,6 +266,8 @@ def _questionnaire_rows(questionnaire: Questionnaire) -> list[list[str]]:
             queryset=ClientOption.objects.order_by("order"),
         ),
         "client_questions__show_for_options__question",
+        "client_questions__conditions__options",
+        "client_questions__conditions__depends_on",
     )
     for section_number, section in enumerate(sections, start=1):
         title = [

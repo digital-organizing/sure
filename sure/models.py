@@ -552,6 +552,7 @@ class ClientQuestion(BaseQuestion):
     )
 
     options: models.QuerySet["ClientOption"]
+    conditions: models.QuerySet["ClientQuestionCondition"]
 
 
 class ClientOption(BaseOption):
@@ -578,6 +579,77 @@ class ClientOption(BaseOption):
 
     def __str__(self):
         return f"{self.question.code}={self.code}"
+
+
+class ClientQuestionCondition(models.Model):
+    """A further condition for showing a client question.
+
+    A question is shown when one of its `show_for_options` is selected (if it has
+    any) and every one of its conditions holds. A condition holds when the answer
+    to `depends_on` selects one of `options` or, for a question with a list (e.g.
+    countries), chose one of `entries`; with `negate`, when it does neither. A
+    question without an answer fulfils no condition, negated or not."""
+
+    question = models.ForeignKey(
+        ClientQuestion,
+        on_delete=models.CASCADE,
+        related_name="conditions",
+        verbose_name=_("Question"),
+    )
+    depends_on = models.ForeignKey(
+        ClientQuestion,
+        on_delete=models.CASCADE,
+        related_name="dependent_conditions",
+        verbose_name=_("Depends on"),
+    )
+    negate = models.BooleanField(
+        default=False,
+        verbose_name=_("Is not"),
+        help_text=_("Holds when the answer is none of the options and entries"),
+    )
+    options = models.ManyToManyField(
+        ClientOption,
+        blank=True,
+        related_name="conditions",
+        verbose_name=_("Options"),
+    )
+    entries = ArrayField(
+        models.CharField(max_length=255),
+        blank=True,
+        default=list,
+        verbose_name=_("List entries"),
+        help_text=_(
+            "Entries of the list of the question it depends on, in English, "
+            "comma-separated, e.g. Switzerland,Liechtenstein"
+        ),
+    )
+
+    class Meta:
+        verbose_name = _("Condition")
+        verbose_name_plural = _("Conditions")
+
+    def __str__(self):
+        values = [option.code for option in self.options.all()] + list(self.entries)
+        return f"{self.depends_on.code} {'≠' if self.negate else '='} {' OR '.join(values)}"
+
+    def entries_in_all_languages(self) -> list[str]:
+        """The entries in every language, the lists of all languages have the same
+        order. Answers store the entry in the language of the client."""
+        if not self.entries:
+            return []
+        languages = [lang for lang, _ in settings.LANGUAGES]
+        result = set(self.entries)
+        for option in self.depends_on.options.all():
+            english = getattr(option, "choices_en", None) or []
+            for entry in self.entries:
+                if entry not in english:
+                    continue
+                index = english.index(entry)
+                for lang in languages:
+                    translated = getattr(option, f"choices_{lang}", None) or []
+                    if index < len(translated):
+                        result.add(translated[index])
+        return sorted(result)
 
 
 class ConsultantQuestion(BaseQuestion):

@@ -15,11 +15,7 @@ const showAll = ref(false)
 const answerStore = userAnswersStore()
 
 function showQuestion(q: ClientQuestionSchema) {
-  if (!q.show_for_options || q.show_for_options.length === 0) {
-    return true
-  }
-
-  return q.show_for_options.some((option) => answerStore.isOptionSelected(option))
+  return answerStore.isQuestionVisible(q)
 }
 
 const hasHiddenQuestions = computed(() => {

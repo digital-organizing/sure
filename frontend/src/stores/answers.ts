@@ -6,6 +6,8 @@ import {
   type ClientAnswerSchema,
   type QuestionnaireSchema,
   type AnswerSchema,
+  type ClientQuestionSchema,
+  type QuestionConditionSchema,
 } from '@/client'
 
 export const userAnswersStore = defineStore('answers', () => {
@@ -52,6 +54,30 @@ export const userAnswersStore = defineStore('answers', () => {
     if (selected) return true
   }
 
+  // Without an answer, no condition holds, negated or not.
+  const conditionHolds = (condition: QuestionConditionSchema) => {
+    const answer = getAnswerForQuestion(condition.depends_on)
+    if (!answer || answer.choices.length === 0) return false
+    const matched = answer.choices.some(
+      (choice) =>
+        condition.option_codes.includes(choice.code) || condition.entries.includes(choice.text),
+    )
+    return matched !== condition.negate
+  }
+
+  // Shown when one of show_for_options is selected (if there are any) and all
+  // further conditions hold.
+  const isQuestionVisible = (question: ClientQuestionSchema) => {
+    if (
+      question.show_for_options &&
+      question.show_for_options.length > 0 &&
+      !question.show_for_options.some((option) => isOptionSelected(option))
+    ) {
+      return false
+    }
+    return (question.conditions ?? []).every(conditionHolds)
+  }
+
   const saveAnswers = () => {
     // localStorage.setItem('userAnswers', JSON.stringify(answers.value))
   }
@@ -91,6 +117,7 @@ export const userAnswersStore = defineStore('answers', () => {
     getAnswerForQuestion,
     setAnswerForQuestion,
     isOptionSelected,
+    isQuestionVisible,
     setSchema,
     clearAnswers,
   }

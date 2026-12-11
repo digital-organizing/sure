@@ -216,24 +216,42 @@ def _option_codes(question: QuestionSpec, value: str) -> list[str]:
     return [o.code for o in question.options if _norm(o.texts.en).startswith(wanted)]
 
 
-def parse_condition(
-    specials: str, questions: dict[str, QuestionSpec]
-) -> tuple[str, list[str]] | str:
-    """The question code and option codes a "Conditional: …" special shows the
-    question for, or the reason it cannot be expressed as options."""
-    expression = specials.split(":", 1)[1].strip()
-    if re.search(r"\sAND\s", expression):
-        return "combines two questions with AND"
-    match = CONDITION.match(expression)
+@dataclass
+class Clause:
+    """One part of a condition: the answer to `dependency` selects one of `codes`
+    or chose one of `entries` of its list; with `negate`, neither."""
+
+    dependency: str
+    codes: list[str] = field(default_factory=list)
+    entries: list[str] = field(default_factory=list)
+    negate: bool = False
+
+    def __str__(self) -> str:
+        return f"{self.dependency} {'≠' if self.negate else '='} " + ", ".join(
+            self.codes + self.entries
+        )
+
+
+def _parse_clause(
+    expression: str, questions: dict[str, QuestionSpec], list_entries: list[str]
+) -> Clause | str:
+    match = CONDITION.match(expression.strip())
     if not match:
-        return "has an unknown form"
+        return f"has an unknown form ({expression})"
     dependency = questions.get(match["code"])
     if dependency is None:
         return f"refers to {match['code']}, which comes later or is not asked"
-    if dependency.answer_format.lower().startswith(LIST_FORMAT):
-        return f"depends on the entry chosen in the list of {dependency.code}"
-
     values, _, excluded = match["values"].partition(" BUT ≠ ")
+    names = [value.strip() for value in re.split(r"\s+OR\s+", values)]
+
+    if dependency.answer_format.lower().startswith(LIST_FORMAT):
+        if match["op"] == "≥" or excluded:
+            return f"compares the list of {dependency.code} in a way only = and ≠ can"
+        unknown = [name for name in names if name not in list_entries]
+        if unknown:
+            return f"names {', '.join(unknown)}, which is not in the list"
+        return Clause(dependency.code, entries=names, negate=match["op"] == "≠")
+
     codes: list[str] = []
     if match["op"] == "≥":
         if not values.strip().isdigit():
@@ -245,7 +263,7 @@ def parse_condition(
         ]
     else:
         named: list[str] = []
-        for value in re.split(r"\s+OR\s+", values):
+        for value in names:
             found = _option_codes(dependency, value)
             if len(found) != 1:
                 return f"names '{value}', which matches {len(found)} options of {dependency.code}"
@@ -262,7 +280,25 @@ def parse_condition(
         codes = [c for c in codes if c not in found]
     if not codes:
         return "leaves no option to show the question for"
-    return dependency.code, codes
+    return Clause(dependency.code, codes=codes)
+
+
+def parse_condition(
+    specials: str,
+    questions: dict[str, QuestionSpec],
+    list_entries: list[str] | None = None,
+) -> list[Clause] | str:
+    """The clauses of a "Conditional: …" special, all of which must hold, or the
+    reason it cannot be read. Values are option texts, or entries of a list (e.g.
+    countries) in English."""
+    expression = specials.split(":", 1)[1].strip()
+    clauses = []
+    for part in re.split(r"\s+AND\s+", expression):
+        clause = _parse_clause(part, questions, list_entries or [])
+        if isinstance(clause, str):
+            return clause
+        clauses.append(clause)
+    return clauses
 
 
 def _position(number: str) -> tuple[str, int]:
@@ -394,19 +430,38 @@ def import_variant(
         for spec in questions:
             if not spec.specials.lower().startswith("conditional"):
                 continue
-            condition = parse_condition(spec.specials, by_code)
-            if isinstance(condition, str):
+            list_entries = (
+                list(getattr(list_source, "choices_en", None) or [])
+                if list_source
+                else []
+            )
+            clauses = parse_condition(spec.specials, by_code, list_entries)
+            if isinstance(clauses, str):
                 warnings.append(
                     f"WARNING: {spec.code} is shown to everyone, its condition "
-                    f"{condition}: {spec.specials}"
+                    f"{clauses}: {spec.specials}"
                 )
                 continue
-            dependency, option_codes = condition
-            created[spec.code].show_for_options.set(
-                created[dependency].options.filter(code__in=option_codes)
-            )
+            question = created[spec.code]
+            if len(clauses) == 1 and not clauses[0].entries:
+                # One condition on options, as the admin edits it
+                question.show_for_options.set(
+                    created[clauses[0].dependency].options.filter(
+                        code__in=clauses[0].codes
+                    )
+                )
+            else:
+                for clause in clauses:
+                    condition = question.conditions.create(
+                        depends_on=created[clause.dependency],
+                        negate=clause.negate,
+                        entries=clause.entries,
+                    )
+                    condition.options.set(
+                        created[clause.dependency].options.filter(code__in=clause.codes)
+                    )
             report.append(
-                f"  {spec.code} shown for {dependency} = {', '.join(option_codes)}"
+                f"  {spec.code} shown for {' AND '.join(str(c) for c in clauses)}"
             )
 
         if consultant_source is not None:

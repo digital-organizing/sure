@@ -26,6 +26,17 @@ WORKBOOK_2027 = (
     / "docs/remap-2026/SURE_Questions_in_all_languages_2027-01-01.xlsx"
 )
 
+# The same order in every language, as in the app
+COUNTRIES_EN = ["Switzerland", "Austria", "France", "Germany", "Italy", "Liechtenstein"]
+COUNTRIES_DE = [
+    "Schweiz",
+    "Österreich",
+    "Frankreich",
+    "Deutschland",
+    "Italien",
+    "Liechtenstein",
+]
+
 HEADER = ["Section", None, "Item", "Code", "Format", "Specials", "EN", None, "DE", None]
 VARIANTS = ["VCT", "APIS", None, None, None, None, "Text", "Label", "Text", "Label"]
 ROWS = [
@@ -147,6 +158,18 @@ ROWS = [
         None,
     ],
     [
+        "1_08",
+        "n/a",
+        "IMMIGRATION",
+        None,
+        "Four-digit number",
+        "Conditional: BIRTHCOUNTRY ≠ Switzerland AND INSURANCE = Yes",
+        "Since when?",
+        None,
+        "Seit wann?",
+        None,
+    ],
+    [
         "n/a",
         "2",
         None,
@@ -188,8 +211,8 @@ class CodebookImportTestCase(TestCase):
             code="1",
             text_en="Please select:",
             text_de="Bitte auswählen:",
-            choices_en=["Switzerland", "Germany"],
-            choices_de=["Schweiz", "Deutschland"],
+            choices_en=COUNTRIES_EN,
+            choices_de=COUNTRIES_DE,
             order=0,
         )
         reminder = ConsultantQuestion.objects.create(
@@ -249,6 +272,7 @@ class TestImportVariant(CodebookImportTestCase):
                 "PRACTICES",
                 "NOINSURANCE",
                 "POSTCODE",
+                "IMMIGRATION",
             ],
         )
         birthyear = questions["BIRTHYEAR"]
@@ -285,7 +309,7 @@ class TestImportVariant(CodebookImportTestCase):
         self.assertEqual(country.format, "single choice")
         self.assertEqual(
             (option.code, option.text_de, option.choices_de),
-            ("1", "Bitte auswählen:", ["Schweiz", "Deutschland"]),
+            ("1", "Bitte auswählen:", COUNTRIES_DE),
         )
 
     def test_extra_and_not_extra(self):
@@ -319,11 +343,60 @@ class TestImportVariant(CodebookImportTestCase):
 
         self.assertEqual(shown_for("PRACTICES"), [("PARTNERS", "1"), ("PARTNERS", "2")])
         self.assertEqual(shown_for("NOINSURANCE"), [("INSURANCE", "0")])
+        self.assertNotIn("WARNING", "\n".join(report))
+
+        def conditions(code):
+            return [
+                (
+                    c.depends_on.code,
+                    c.negate,
+                    sorted(o.code for o in c.options.all()),
+                    c.entries,
+                )
+                for c in questions[code].conditions.order_by("pk")
+            ]
+
         self.assertEqual(shown_for("POSTCODE"), [])
+        self.assertEqual(
+            conditions("POSTCODE"), [("BIRTHCOUNTRY", False, [], ["Switzerland"])]
+        )
+        self.assertEqual(
+            conditions("IMMIGRATION"),
+            [
+                ("BIRTHCOUNTRY", True, [], ["Switzerland"]),
+                ("INSURANCE", False, ["1"], []),
+            ],
+        )
         self.assertIn(
-            "WARNING: POSTCODE is shown to everyone, its condition depends on the "
-            "entry chosen in the list of BIRTHCOUNTRY: "
-            "Conditional: BIRTHCOUNTRY = Switzerland",
+            "  IMMIGRATION shown for BIRTHCOUNTRY ≠ Switzerland AND INSURANCE = 1",
+            report,
+        )
+
+    def test_unknown_list_entry_is_a_warning(self):
+        rows = [
+            *ROWS[:-1],
+            [
+                "1_09",
+                "n/a",
+                "NARNIA",
+                None,
+                "Four-digit number",
+                "Conditional: BIRTHCOUNTRY = Narnia",
+                "?",
+                None,
+                None,
+                None,
+            ],
+        ]
+        report = import_variant(
+            read_codebook(workbook_bytes(rows)),
+            "VCT",
+            "VCT 2027",
+            list_source=self.countries,
+        )
+        self.assertIn(
+            "WARNING: NARNIA is shown to everyone, its condition names Narnia, which "
+            "is not in the list: Conditional: BIRTHCOUNTRY = Narnia",
             report,
         )
 
@@ -369,8 +442,8 @@ class TestImportVariant(CodebookImportTestCase):
         self.assertEqual(
             raised.exception.problems,
             [
-                "Row 22: ODD has number 9_01, but there is no section 9",
-                "Row 22: ODD has the unknown format 'Slider'",
+                "Row 23: ODD has number 9_01, but there is no section 9",
+                "Row 23: ODD has the unknown format 'Slider'",
             ],
         )
 
@@ -399,12 +472,8 @@ class TestImportWorkbook2027(CodebookImportTestCase):
                 ).count(),
                 count,
             )
-            unsupported = sorted(
-                line.split()[1] for line in report if "is shown to everyone" in line
-            )
-            self.assertEqual(
-                unsupported,
-                ["EMIGRATIONYEAR", "IMMIGRATIONYEAR", "POSTCODE_4", "POSTCODE_5"],
+            self.assertFalse(
+                [line for line in report if "is shown to everyone" in line]
             )
 
         vct = {
@@ -422,6 +491,20 @@ class TestImportWorkbook2027(CodebookImportTestCase):
             ["1", "2", "3", "96"],
         )
         self.assertEqual(vct["POSTCODE_5"].validation, r"^\d{5}$")
+        self.assertEqual(
+            [
+                (c.depends_on.code, c.negate, c.entries)
+                for c in vct["IMMIGRATIONYEAR"].conditions.order_by("pk")
+            ],
+            [
+                ("BIRTHCOUNTRY", True, ["Switzerland"]),
+                ("RESIDENCECOUNTRY", False, ["Switzerland"]),
+            ],
+        )
+        self.assertEqual(
+            vct["POSTCODE_5"].conditions.get().entries,
+            ["Austria", "France", "Germany", "Italy"],
+        )
         self.assertEqual(
             vct["RESIDENCECOUNTRY"].options.get().choices_en[0],  # ty: ignore[missing-attribute]
             "Switzerland",

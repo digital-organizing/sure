@@ -208,13 +208,21 @@ class CodebookImportTestCase(TestCase):
 
 
 class TestImportVariant(CodebookImportTestCase):
-    def run_import(self, variant="VCT", **kwargs) -> list[str]:
+    def run_import(
+        self,
+        variant="VCT",
+        commit=True,
+        consultant_source=None,
+        location_ids=None,
+    ) -> list[str]:
         return import_variant(
             read_codebook(workbook_bytes()),
             variant,
             f"{variant} 2027",
             list_source=self.countries,
-            **{"commit": True, **kwargs},
+            consultant_source=consultant_source,
+            location_ids=location_ids,
+            commit=commit,
         )
 
     def questions(self, name="VCT 2027"):
@@ -291,7 +299,7 @@ class TestImportVariant(CodebookImportTestCase):
         questionnaire = Questionnaire.objects.get(name="APIS 2027")
         sections = list(questionnaire.sections.order_by("order"))
         self.assertEqual(
-            [(s.title_en, s.description_en) for s in sections],
+            [(s.title_en, s.description_en) for s in sections],  # ty: ignore[missing-attribute]
             [("About you", ""), ("Access", "About your access to care")],
         )
         self.assertEqual(
@@ -415,5 +423,6 @@ class TestImportWorkbook2027(CodebookImportTestCase):
         )
         self.assertEqual(vct["POSTCODE_5"].validation, r"^\d{5}$")
         self.assertEqual(
-            vct["RESIDENCECOUNTRY"].options.get().choices_en[0], "Switzerland"
+            vct["RESIDENCECOUNTRY"].options.get().choices_en[0],  # ty: ignore[missing-attribute]
+            "Switzerland",
         )

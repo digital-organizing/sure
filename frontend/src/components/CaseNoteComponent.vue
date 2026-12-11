@@ -4,7 +4,7 @@ import { useTexts } from '@/composables/useTexts'
 import { formatDate } from '@vueuse/core'
 import MarkdownIt from 'markdown-it'
 import { Textarea } from 'primevue'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 const md = new MarkdownIt({
   linkify: true,
@@ -13,7 +13,11 @@ const md = new MarkdownIt({
   typographer: true,
 })
 
-const { notes, createCaseNote, setCaseNoteHidden } = useCase()
+// Locked while the client cannot see results at all, a note would never reach them.
+defineProps<{ locked?: boolean }>()
+
+const { visit, notes, createCaseNote, setCaseNoteHidden } = useCase()
+const isHospitalMode = computed(() => Boolean(visit.value?.hospital_mode))
 const text = ref('')
 
 const { getText: t } = useTexts()
@@ -33,15 +37,24 @@ function onCreate() {
           {{ note.user.first_name }} {{ note.user.last_name }} ({{ note.user.tenant }})
         </p>
       </div>
-      <div class="actions">
+      <div class="actions" v-if="!isHospitalMode">
         <ToggleSwitch
           :model-value="!note.hidden"
+          :disabled="locked"
           @update:model-value="(value: boolean) => setCaseNoteHidden(note.id!, !value)"
         />
         <label>{{ !note.hidden ? t('visible') : t('hidden') }}</label>
       </div>
     </section>
-    <div class="form-row">
+    <Message severity="warn" variant="simple" size="small" v-if="locked">
+      {{
+        t(
+          'client-communication-locked',
+          'The results have to be communicated by phone. The client does not see notes or documents, so nothing can be added.',
+        )
+      }}
+    </Message>
+    <div class="form-row" v-if="!locked">
       <div class="field">
         <Textarea
           v-model="text"
@@ -51,7 +64,14 @@ function onCreate() {
           :auto-resize="true"
         />
         <Message severity="info" variant="simple" size="small">
-          {{ t('case-note-info') }}
+          {{
+            isHospitalMode
+              ? t(
+                  'hospital-mode-internal-only',
+                  'Hospital mode: notes and documents are internal only and are never visible to clients.',
+                )
+              : t('case-note-info')
+          }}
         </Message>
       </div>
       <Button

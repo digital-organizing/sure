@@ -1,0 +1,79 @@
+{% extends "admin/base.html" %}
+
+{% load crispy_forms_tags %}
+
+
+{% block extrahead %}
+    {{ block.super }}
+    <script src="{% url 'admin:jsi18n' %}"></script>
+    {{ form.media }}
+{% endblock %}
+
+
+{% block content %}
+    <div class="flex flex-col gap-8 mb-8">
+        <p class="text-sm">
+            Export the mapping on the laboratory page, fill it in and upload it here. You see every change first, nothing is saved until you confirm. Every applied import is kept with its file, who imported it and when, under Mapping Imports.
+        </p>
+
+        {% if plan %}
+            <div class="border border-base-200 flex flex-col gap-4 p-4 rounded-default text-sm dark:border-base-800">
+                {% if plan.errors %}
+                    <h3 class="font-semibold text-red-600">The file cannot be imported</h3>
+                    <ul class="flex flex-col gap-1 pl-5" style="list-style: disc">
+                        {% for error in plan.errors %}<li>{{ error }}</li>{% endfor %}
+                    </ul>
+                {% elif not plan.changes %}
+                    <h3 class="font-semibold text-font-important-light dark:text-font-important-dark">No changes</h3>
+                    <p>The file matches the current mapping of {{ laboratory.name }}.</p>
+                {% else %}
+                    <h3 class="font-semibold text-font-important-light dark:text-font-important-dark">{{ plan.changes|length }} tests will change</h3>
+                    <table class="w-full">
+                        <thead>
+                            <tr class="text-left">
+                                <th class="p-2">Test</th>
+                                <th class="p-2">Action</th>
+                                <th class="p-2">Changes</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for change in plan.changes %}
+                                <tr class="border-t border-base-200 align-top dark:border-base-800">
+                                    <td class="p-2">{{ change.number }} - {{ change.test }}</td>
+                                    <td class="p-2">{{ change.action }}</td>
+                                    <td class="p-2">
+                                        <ul class="flex flex-col gap-1">
+                                            {% for detail in change.details %}<li>{{ detail }}</li>{% endfor %}
+                                        </ul>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+
+                    <form method="post">
+                        {% csrf_token %}
+                        <input type="hidden" name="payload" value="{{ payload }}">
+                        <input type="hidden" name="filename" value="{{ filename }}">
+                        <input type="hidden" name="confirm" value="on">
+                        <button type="submit" class="bg-primary-600 font-medium px-3 py-2 rounded-default text-white">Apply {{ plan.changes|length }} changes</button>
+                    </form>
+                {% endif %}
+            </div>
+
+            {% if problems and not plan.errors %}
+                <div class="border border-base-200 flex flex-col gap-2 p-4 rounded-default text-sm dark:border-base-800">
+                    <h3 class="font-semibold text-font-important-light dark:text-font-important-dark">Problems remaining after the import</h3>
+                    <p>These do not block the import, but results of these tests will not arrive as they should.</p>
+                    <ul class="flex flex-col gap-1 pl-5" style="list-style: disc">
+                        {% for number, test, found in problems %}
+                            <li>{{ number }} - {{ test }}: {{ found|join:" " }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+        {% endif %}
+
+        {% crispy form "unfold_crispy" %}
+    </div>
+{% endblock %}

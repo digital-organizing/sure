@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { sureApiGetCaseQuestionnaire, sureApiSubmitCase, type QuestionnaireSchema } from '@/client'
+import {
+  sureApiGetCaseQuestionnaire,
+  sureApiSubmitCase,
+  tenantsApiGetLocationById,
+  type QuestionnaireSchema,
+} from '@/client'
 import ClientSection from '@/components/ClientSection.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import ClientNavigationTop from '@/components/ClientNavigationTop.vue'
@@ -43,6 +48,10 @@ const { scrollToTop } = useScroll()
 const router = useRouter()
 let latestQuestionnaireRequest = 0
 
+const hospitalModePromise = tenantsApiGetLocationById({ path: { case_id: props.caseId } })
+  .then((res) => Boolean(res.data?.hospital_mode))
+  .catch(() => false)
+
 async function loadQuestionnaire(lang: string) {
   const requestId = ++latestQuestionnaireRequest
   error.value = null
@@ -51,7 +60,15 @@ async function loadQuestionnaire(lang: string) {
     query: { lang },
   })
 
-  if (response.response.status === 302) {
+  // response is undefined on a network error; fall through to the error handling below.
+  if (response.response?.status === 302) {
+    if (await hospitalModePromise) {
+      router.replace({
+        name: 'client-done',
+        params: { caseId: props.caseId },
+      })
+      return
+    }
     router.push(`/client/${props.caseId}/phone`)
     return
   }
@@ -133,14 +150,31 @@ function goToSection(index: number) {
   }, 5)
 }
 
-function onSubmit() {
-  sureApiSubmitCase({ path: { pk: props.caseId }, body: answersStore.answers })
-    .then(() => {
-      router.push(`/client/${props.caseId}/phone`)
+async function onSubmit() {
+  // The client resolves with { error } on HTTP errors instead of rejecting, so
+  // only move on once the answers were actually saved.
+  const response = await sureApiSubmitCase({
+    path: { pk: props.caseId },
+    body: answersStore.answers,
+    query: { lang: selectedLanguage.value },
+  }).catch(() => null)
+  if (!response || response.error) {
+    const detail = (response?.error as { detail?: string } | undefined)?.detail
+    alert(
+      response?.response?.status === 400 && detail
+        ? detail
+        : t('client-form-submit-error-alert').value,
+    )
+    return
+  }
+  if (await hospitalModePromise) {
+    router.replace({
+      name: 'client-done',
+      params: { caseId: props.caseId },
     })
-    .catch(() => {
-      alert(t('client-form-submit-error-alert').value)
-    })
+    return
+  }
+  router.push(`/client/${props.caseId}/phone`)
 }
 </script>
 

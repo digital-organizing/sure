@@ -6,10 +6,11 @@ from ninja import Router
 from sure.client_service import strip_id
 from sure.lang import inject_language
 from sure.models import Case
-from tenants.models import Consultant, InformationBanner, Advertisement, Tag
+from tenants.models import Advertisement, Consultant, InformationBanner, Tag
 from tenants.schema import (
-    BannerSchema,
     AdvertisementSchema,
+    BannerSchema,
+    DoneInstructionsSchema,
     LocationSchema,
     TagSchema,
     TenantSchema,
@@ -83,3 +84,16 @@ def get_advertisements(request, case_id):
         .distinct()
     )
     return advertisements
+
+
+@router.get(
+    "/done-instructions/{case_id}",
+    response=DoneInstructionsSchema,
+    auth=None,
+)
+@inject_language
+def get_done_instructions(request, case_id: str):
+    case = get_object_or_404(
+        Case.objects.select_related("location"), pk=strip_id(case_id)
+    )
+    return {"done_instructions": case.location.done_instructions or None}

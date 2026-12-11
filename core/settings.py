@@ -13,10 +13,10 @@ import os
 import re
 from pathlib import Path
 
+import kombu
 import sentry_sdk
 from django.urls import reverse_lazy
 from environ import Env
-import kombu
 
 env = Env()
 
@@ -230,7 +230,7 @@ STORAGES = {
             "secret_key": env.str("S3_SECRET_KEY", default=""),
             "bucket_name": env.str("S3_BUCKET_NAME", default=""),
             "querystring_auth": True,
-            "file_overwrite": True,
+            "file_overwrite": False,
             "region_name": env.str("S3_REGION", default="us-east-1"),
             "endpoint_url": env.str("S3_ENDPOINT", ""),
             # "custom_domain": env.str("S3_DOMAIN", ""),
@@ -392,6 +392,12 @@ UNFOLD = {
                         "title": "Result information",
                         "icon": "info",
                         "link": reverse_lazy("admin:sure_resultinformation_changelist"),
+                    },
+                    {
+                        "title": "Report forms",
+                        "icon": "picture_as_pdf",
+                        "link": reverse_lazy("admin:sure_reportform_changelist"),
+                        "permission": lambda request: request.user.is_superuser,
                     },
                 ],
             },
@@ -660,6 +666,9 @@ SUPPORTED_SMS_CODES = env.list(
     "SMS_AVAILABLE_CODES", default=["41", "43", "32", "33", "39", "34", "351"]
 )
 
+# Wrong guesses a verification code survives before it stops being accepted.
+TOKEN_MAX_ATTEMPTS = env.int("TOKEN_MAX_ATTEMPTS", default=5)
+
 TOKEN_RESEND_INTERVAL_MINUTES = env.int(
     "TOKEN_RESEND_INTERVAL_MINUTES", default=0 if DEBUG else 3
 )
@@ -681,6 +690,8 @@ SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=not DEBUG)
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+TEST_RUNNER = "core.test_runner.TestRunner"
+
 AXES_IPWARE_META_PRECEDENCE_ORDER = [
     "HTTP_X_FORWARDED_FOR",
     "REMOTE_ADDR",
@@ -693,6 +704,10 @@ AXES_SENSITIVE_PARAMETERS = ["password", "new_password", "username", "sesame"]
 AXES_VERBOSE = DEBUG
 
 AXES_LOCKOUT_PARAMETERS = ["username"]
+AXES_LOCKOUT_CALLABLE = "core.auth.lockout_response"
+# Attempts made while locked out must not restart the cool off, otherwise a
+# user who keeps trying never gets back in.
+AXES_RESET_COOL_OFF_ON_FAILURE_DURING_LOCKOUT = False
 
 
 CLAMD_SOCKET = ""
@@ -706,3 +721,8 @@ CLAMD_FAIL_BY_DEFAULT = not DEBUG
 TEAM_W_FTP_HOST = env.str("TEAM_W_FTP_HOST", default="ftp.team-w.ch")
 TEAM_W_FTP_USER = env.str("TEAM_W_FTP_USER", default="sure")
 TEAM_W_FTP_PASSWORD = env.str("TEAM_W_FTP_PASSWORD", default="password")
+
+
+# Modeltranslation custom jQuery settings (locally hosted versions)
+JQUERY_URL = "vendor/jquery/jquery.min.js"
+JQUERY_UI_URL = "vendor/jquery-ui/jquery-ui.min.js"

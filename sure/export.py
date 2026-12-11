@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Script to generate Markdown questionnaires from JSON data.
 Generates two separate markdown files: one for client questions and one for consultant questions.
@@ -89,10 +88,10 @@ def generate_client_markdown(questionnaire: Questionnaire):
 
     sections = questionnaire.sections
     for section in sections.all():
-        client_questions = section.client_questions
+        client_questions = section.client_questions.filter(archived=False)
         if client_questions:
             md.add_section(section)
-            for question in client_questions.all():
+            for question in client_questions:
                 md.add_question(question)
 
     return md.build_pdf()
@@ -103,9 +102,9 @@ def generate_consultant_markdown(questionnaire: Questionnaire):
     md = MarkdownGenerator(questionnaire.name)
     md.add_title()
 
-    consultant_questions = questionnaire.consultant_questions
+    consultant_questions = questionnaire.consultant_questions.filter(archived=False)
     if consultant_questions:
-        for question in consultant_questions.all():
+        for question in consultant_questions:
             md.add_question(question)
 
     return md.build_pdf()
@@ -122,6 +121,12 @@ def generate_pdfs(questionnaire: Questionnaire):
 
         client_field = getattr(questionnaire, f"client_pdf_{language[0]}")
         consultant_field = getattr(questionnaire, f"consultant_pdf_{language[0]}")
+
+        # The storage never overwrites, so the previous version has to go first
+        # or every regeneration would leave a file behind.
+        for field in (client_field, consultant_field):
+            if field:
+                field.delete(save=False)
 
         client_field.save(
             f"{questionnaire.pk}_client_{language[0]}.pdf",

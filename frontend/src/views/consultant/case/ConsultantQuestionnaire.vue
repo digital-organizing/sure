@@ -6,7 +6,7 @@ import { useTags } from '@/composables/useTags'
 import { useTexts } from '@/composables/useTexts'
 import { consultantAnswersStore } from '@/stores/answers'
 import { Button } from 'primevue'
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -50,10 +50,6 @@ async function onSubmit() {
     })
 }
 
-const nrQuestions = computed(() => {
-  return consultantQuestionnaire.value?.consultant_questions.length || 0
-})
-
 function onBack() {
   router.push({ name: 'consultant-client-answers', params: { caseId: visit?.value?.case } })
 }
@@ -67,21 +63,17 @@ function onBack() {
     </header>
     <Form class="form-col">
       <div
-        v-for="(question, idx) in consultantQuestionnaire?.consultant_questions"
+        v-for="question in consultantQuestionnaire?.consultant_questions"
         :key="question.id!"
         class="consultation-question"
       >
         <div>
-          <h3>
-            <span class="nr">{{ idx + 1 }}</span> {{ question.question_text }}
-          </h3>
+          <h3>{{ question.question_text }}</h3>
           <ConsultantQuestion :question="question" class="question" />
         </div>
       </div>
       <div>
-        <h3>
-          <span class="nr">{{ nrQuestions + 1 }}</span> {{ t('tags') }}
-        </h3>
+        <h3>{{ t('tags') }}</h3>
         <div class="tag-boxes question">
           <div class="option-item" v-for="tag in tags" :key="tag.id!">
             <Checkbox :input-id="'tag_' + tag.id!" :value="tag" v-model="selectedTags" />
@@ -98,9 +90,6 @@ function onBack() {
 </template>
 
 <style scoped>
-.question {
-  margin-left: 2.5em;
-}
 .form-col {
   align-items: stretch;
 }

@@ -3,17 +3,19 @@ from axes.admin import AccessAttemptAdmin as BaseAccessAttemptAdmin
 from axes.admin import AccessFailureLogAdmin as BaseAccessFailureLogAdmin
 from axes.admin import AccessLogAdmin as BaseAccessLogAdmin
 from axes.models import AccessAttempt, AccessFailureLog, AccessLog
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.auth.admin import GroupAdmin as BaseGroupAdmin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group, User
 from django.db import models
 from django.forms import Form
+from django.http import Http404, HttpResponse
 from django.http.request import HttpRequest
-from django.shortcuts import redirect
-
-from django.utils.translation import gettext_lazy as _
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import URLPattern, path, reverse
+from django.utils.html import format_html, format_html_join
+from django.utils.text import slugify
+from django.utils.translation import gettext_lazy as _
 from django_agent_trust.admin import AgentSettings
 from django_celery_beat.admin import ClockedScheduleAdmin as BaseClockedScheduleAdmin
 from django_celery_beat.admin import CrontabScheduleAdmin as BaseCrontabScheduleAdmin
@@ -53,6 +55,8 @@ from unfold.forms import (
 )
 from unfold.widgets import UnfoldAdminSelectWidget, UnfoldAdminTextInputWidget
 
+from core.admin import ScopedChoicesMixin
+from labor.models import TestProfile
 from sure.cases import case_cohort_by_location, case_cohort_by_tenants
 from sure.forms import CohortFilterForm
 from sure.models import (
@@ -60,7 +64,11 @@ from sure.models import (
     ClientQuestion,
     ConsultantOption,
     ConsultantQuestion,
+    ExportStatus,
     Questionnaire,
+    ReportField,
+    ReportForm,
+    ReportFormFile,
     ResultInformation,
     Section,
     TestBundle,
@@ -72,9 +80,14 @@ from sure.models import (
     VisitExportDownload,
     VisitStatus,
 )
-from sure.views import GenerateCaseBatchView
+from sure.questionnaire import questionnaires_workbook
+from sure.report_forms import render_preview, sync_fields
 from sure.tasks import create_export, generate_pdf_task
-from labor.models import TestProfile
+from sure.views import (
+    GenerateCaseBatchView,
+    ReportCopyMappingView,
+    ReportTestFillView,
+)
 
 
 class TestProfileInline(StackedInline):
@@ -163,7 +176,9 @@ class ConsultantQuestionInline(TabularInline, TranslationTabularInline):
 @admin.register(
     Questionnaire,
 )
-class QuestionaireAdmin(SimpleHistoryAdmin, ModelAdmin, TabbedTranslationAdmin):
+class QuestionaireAdmin(
+    ScopedChoicesMixin, SimpleHistoryAdmin, ModelAdmin, TabbedTranslationAdmin
+):
     list_display = ("name",)
     search_fields = ("name", "name_en")
     inlines = [SectionInline, ConsultantQuestionInline]
@@ -172,7 +187,12 @@ class QuestionaireAdmin(SimpleHistoryAdmin, ModelAdmin, TabbedTranslationAdmin):
 
     readonly_fields = ("client_pdf", "consultant_pdf")
 
-    actions_detail = ["generate_pdf_action", "duplicate_questionnaire_action"]
+    actions = ["export_xlsx"]
+    actions_detail = [
+        "generate_pdf_action",
+        "duplicate_questionnaire_action",
+        "export_xlsx_action",
+    ]
 
     fieldsets = (
         (
@@ -191,7 +211,7 @@ class QuestionaireAdmin(SimpleHistoryAdmin, ModelAdmin, TabbedTranslationAdmin):
         ),
     )
 
-    @action(description="Generate PDFs")  # ty:ignore[call-non-callable]
+    @action(description="Generate PDFs")
     def generate_pdf_action(self, request, object_id):
         generate_pdf_task.delay(object_id)
 
@@ -273,7 +293,7 @@ class QuestionaireAdmin(SimpleHistoryAdmin, ModelAdmin, TabbedTranslationAdmin):
 
             return new_q
 
-    @action(description=_("Duplicate questionnaire"))  # ty:ignore[call-non-callable,invalid-argument-type]
+    @action(description=_("Duplicate questionnaire"))
     def duplicate_questionnaire_action(self, request, object_id):
         if not self.has_add_permission(request):
             from django.core.exceptions import PermissionDenied
@@ -287,6 +307,27 @@ class QuestionaireAdmin(SimpleHistoryAdmin, ModelAdmin, TabbedTranslationAdmin):
         return redirect(reverse("admin:sure_questionnaire_change", args=[new_q.pk]))
 
     duplicate_questionnaire_action.allowed_permissions = ["add"]
+
+    def _xlsx_response(self, questionnaires, filename: str) -> HttpResponse:
+        response = HttpResponse(
+            questionnaires_workbook(questionnaires),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}.xlsx"'
+        return response
+
+    @action(description=_("Export as Excel"))
+    def export_xlsx(self, request, queryset):
+        return self._xlsx_response(queryset.order_by("order", "name"), "questionnaires")
+
+    @action(description=_("Export as Excel"), icon="download")
+    def export_xlsx_action(self, request, object_id):
+        questionnaire = self.get_object(request, object_id)
+        if questionnaire is None:
+            raise Http404
+        return self._xlsx_response(
+            [questionnaire], f"questionnaire_{slugify(questionnaire.name)}"
+        )
 
     def has_add_permission(self, request, *args, **kwargs):
         return super().has_add_permission(request)
@@ -369,14 +410,27 @@ class VisitExportAdmin(ModelAdmin):
 
     inlines = [VisitExportDownloadInline]
 
+    def _startable(self, request: HttpRequest) -> models.QuerySet[VisitExport]:
+        """Exports the user may start: their own, and only while still pending."""
+        return self.get_queryset(request).filter(
+            user=request.user, status=ExportStatus.PENDING
+        )
+
     @action
     def start_export(self, request: HttpRequest, queryset):
-        for export in queryset.values_list("id", flat=True):
-            create_export.delay(export.pk)
+        startable = self._startable(request).filter(pk__in=queryset)
+        for export_id in startable.values_list("id", flat=True):
+            create_export.delay(export_id)
 
-    @action(description="Start Export")  # ty:ignore[call-non-callable]
+    @action(description="Start Export")
     def start_export_obj(self, request, object_id):
-        create_export.delay(object_id)
+        if self._startable(request).filter(pk=object_id).exists():
+            create_export.delay(object_id)
+        else:
+            messages.error(
+                request,
+                _("Only your own exports that have not started yet can be started."),
+            )
         return redirect(reverse("admin:sure_visitexport_change", args=[object_id]))
 
     def get_queryset(self, request: HttpRequest) -> models.QuerySet:
@@ -389,7 +443,7 @@ class VisitExportAdmin(ModelAdmin):
         self, request: HttpRequest, obj: models.Model, form: Form, change: widgets.Any
     ) -> None:
         if not isinstance(obj, VisitExport):
-            raise ValueError("obj must be an instance of VisitExport")
+            raise TypeError("obj must be an instance of VisitExport")
         if not change:
             obj.user = request.user
         super().save_model(request, obj, form, change)
@@ -463,7 +517,7 @@ class TestResultOptionAdmin(ModelAdmin, TabbedTranslationAdmin):
 
 
 @admin.register(ResultInformation)
-class ResultInformationAdmin(ModelAdmin, TabbedTranslationAdmin):
+class ResultInformationAdmin(ScopedChoicesMixin, ModelAdmin, TabbedTranslationAdmin):
     list_display = ("option",)
     list_filter = ("locations",)
     search_fields = ("information_text", "information_text_en")
@@ -478,6 +532,177 @@ class ResultInformationAdmin(ModelAdmin, TabbedTranslationAdmin):
         return (
             super().get_queryset(request).filter(locations__tenant__admins=request.user)
         )
+
+
+class SuperuserOnlyAdminMixin:
+    """For global configuration that only superusers manage."""
+
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        return getattr(request.user, "is_superuser", False)
+
+    def has_view_permission(self, request: HttpRequest, obj=None) -> bool:
+        return getattr(request.user, "is_superuser", False)
+
+    def has_add_permission(self, request: HttpRequest, *args) -> bool:
+        return getattr(request.user, "is_superuser", False)
+
+    def has_change_permission(self, request: HttpRequest, obj=None) -> bool:
+        return getattr(request.user, "is_superuser", False)
+
+    def has_delete_permission(self, request: HttpRequest, obj=None) -> bool:
+        return getattr(request.user, "is_superuser", False)
+
+
+def _mapped_fields(file: ReportFormFile) -> str:
+    if not file.pk:
+        return "-"
+    report_fields = file.report_fields
+    return f"{report_fields.exclude(source='').count()} / {report_fields.count()}"
+
+
+class ReportFormFileInline(TabularInline):
+    model = ReportFormFile
+    fields = ("language", "pdf", "mapped_fields")
+    readonly_fields = ("mapped_fields",)
+    extra = 0
+    show_change_link = True
+
+    @admin.display(description=_("Mapped fields"))
+    def mapped_fields(self, obj: ReportFormFile) -> str:
+        return _mapped_fields(obj)
+
+
+@admin.register(ReportForm)
+class ReportFormAdmin(SuperuserOnlyAdminMixin, ModelAdmin, TabbedTranslationAdmin):
+    list_display = ("name", "languages")
+    search_fields = ("name", "name_en")
+    autocomplete_fields = ("result_options",)
+    inlines = [ReportFormFileInline]
+
+    def get_queryset(self, request: HttpRequest) -> models.QuerySet[ReportForm]:
+        return super().get_queryset(request).prefetch_related("files")
+
+    @admin.display(description=_("Languages"))
+    def languages(self, obj: ReportForm) -> str:
+        return ", ".join(file.language for file in obj.files.all())
+
+
+class ReportFieldInline(TabularInline):
+    model = ReportField
+    fields = ("number", "name", "kind_display", "source", "question_code", "value")
+    readonly_fields = ("number", "name", "kind_display")
+    extra = 0
+    can_delete = False
+
+    def has_add_permission(self, request: HttpRequest, obj=None) -> bool:
+        # The fields come from the PDF.
+        return False
+
+    @admin.display(description=_("Kind"))
+    def kind_display(self, obj: ReportField) -> str:
+        kind = obj.get_kind_display()
+        return f"{kind} ({obj.date_format})" if obj.date_format else kind
+
+
+@admin.register(ReportFormFile)
+class ReportFormFileAdmin(SuperuserOnlyAdminMixin, ModelAdmin):
+    list_display = ("__str__", "mapped_fields", "updated_at")
+    list_filter = ("form", "language")
+    fields = ("form", "language", "pdf", "preview")
+    inlines = [ReportFieldInline]
+    actions_detail = ["test_fill", "copy_mapping", "reread_fields"]
+
+    def get_readonly_fields(self, request: HttpRequest, obj=None) -> tuple[str, ...]:
+        return ("form", "preview") if obj else ("preview",)
+
+    @admin.display(description=_("Mapped fields"))
+    def mapped_fields(self, obj: ReportFormFile) -> str:
+        return _mapped_fields(obj)
+
+    @admin.display(description=_("Preview"))
+    def preview(self, obj: ReportFormFile) -> str:
+        if not obj.pk or not obj.page_count:
+            return str(_("The preview is shown once the PDF is saved."))
+        pages = format_html_join(
+            "",
+            '<a href="{0}" target="_blank" title="{1}"><img src="{0}" alt="{1}" '
+            'class="border border-base-200 mb-4 dark:border-base-700" loading="lazy"></a>',
+            (
+                (
+                    reverse("admin:sure_reportformfile_preview", args=[obj.pk, page]),
+                    _("Page %(page)s") % {"page": page + 1},
+                )
+                for page in range(obj.page_count)
+            ),
+        )
+        return format_html(
+            '<p class="mb-4">{}</p>{}',
+            _(
+                "The numbers match the fields below. Green fields are mapped, orange "
+                "ones are not. Click a page to open it in full size."
+            ),
+            pages,
+        )
+
+    def get_urls(self) -> list[URLPattern]:
+        preview_view = self.admin_site.admin_view(self.preview_image_view)
+        test_fill_view = self.admin_site.admin_view(
+            ReportTestFillView.as_view(model_admin=self)
+        )
+        copy_mapping_view = self.admin_site.admin_view(
+            ReportCopyMappingView.as_view(model_admin=self)
+        )
+        return [
+            path(
+                "<int:object_id>/preview/<int:page>/",
+                preview_view,
+                name="sure_reportformfile_preview",
+            ),
+            path(
+                "<int:object_id>/test-fill/",
+                test_fill_view,
+                name="sure_reportformfile_test_fill_view",
+            ),
+            path(
+                "<int:object_id>/copy-mapping/",
+                copy_mapping_view,
+                name="sure_reportformfile_copy_mapping_view",
+            ),
+        ] + super().get_urls()
+
+    def preview_image_view(
+        self, request: HttpRequest, object_id: int, page: int
+    ) -> HttpResponse:
+        file = self.get_object(request, str(object_id))
+        if file is None or not self.has_view_permission(request, file):
+            raise Http404
+        if not 0 <= page < file.page_count:
+            raise Http404
+        return HttpResponse(render_preview(file, page), content_type="image/png")
+
+    @action(
+        description=_("Test fill"), url_path="test-fill-action", icon="picture_as_pdf"
+    )
+    def test_fill(self, request: HttpRequest, object_id: int):
+        return redirect(
+            reverse("admin:sure_reportformfile_test_fill_view", args=[object_id])
+        )
+
+    @action(
+        description=_("Copy mapping"),
+        url_path="copy-mapping-action",
+        icon="content_copy",
+    )
+    def copy_mapping(self, request: HttpRequest, object_id: int):
+        return redirect(
+            reverse("admin:sure_reportformfile_copy_mapping_view", args=[object_id])
+        )
+
+    @action(description=_("Re-read fields"), url_path="reread-fields", icon="refresh")
+    def reread_fields(self, request: HttpRequest, object_id: int):
+        sync_fields(get_object_or_404(ReportFormFile, pk=object_id))
+        messages.success(request, _("The fields were read again from the PDF."))
+        return redirect(reverse("admin:sure_reportformfile_change", args=[object_id]))
 
 
 admin.site.unregister(PeriodicTask)
@@ -703,7 +928,7 @@ class VisitAdmin(ModelAdmin):
     def case_human_id(self, obj: Visit) -> str:
         return obj.case.human_id
 
-    case_human_id.short_description = "Case ID"  # ty:ignore[unresolved-attribute]
+    case_human_id.short_description = "Case ID"  # ty:ignore[missing-attribute]
 
     def case_location(self, obj: Visit) -> str:
         return obj.case.location.name
@@ -711,22 +936,22 @@ class VisitAdmin(ModelAdmin):
     def case_external_id(self, obj: Visit) -> str:
         return obj.case.external_id
 
-    case_external_id.short_description = "Internal ID"  # ty:ignore[unresolved-attribute]
+    case_external_id.short_description = "Internal ID"  # ty:ignore[missing-attribute]
 
     def display_tags(self, obj: Visit) -> str:
         return ", ".join(obj.tags) if obj.tags else ""
 
-    display_tags.short_description = "Tags"  # ty:ignore[unresolved-attribute]
+    display_tags.short_description = "Tags"  # ty:ignore[missing-attribute]
 
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Visit]:
         queryset = super().get_queryset(request)
         if getattr(request.user, "is_superuser", False):
             return queryset
         # If staff but not superuser, they must be a tenant admin
-        tenants = request.user.tenants.all()  # ty:ignore[unresolved-attribute]
+        tenants = request.user.tenants.all()  # ty:ignore[missing-attribute]
         return queryset.filter(case__location__tenant__in=tenants)
 
-    @action(description="Generate Batch", icon="layers")  # ty:ignore[call-non-callable]
+    @action(description="Generate Batch", icon="layers")
     def generate_batch(self, request: HttpRequest):
         return redirect(reverse("admin:sure_visit_generate_batch_view"))
 
@@ -740,7 +965,7 @@ class VisitAdmin(ModelAdmin):
             ),
         ] + super().get_urls()
 
-    @action(description="Cancel cases")  # ty:ignore[call-non-callable]
+    @action(description="Cancel cases")
     def cancel_cases(self, request: HttpRequest, queryset: models.QuerySet[Visit]):
         for visit in queryset:
             visit.status = VisitStatus.CANCELED

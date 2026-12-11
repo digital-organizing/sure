@@ -7,12 +7,12 @@ import {
   type LabOrderSchema,
   type PatientDataSchema,
 } from '@/client'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useCase } from './useCase'
 import { createGlobalState } from '@vueuse/core'
 
 export const useLab = createGlobalState(() => {
-  const { onCaseId } = useCase()
+  const { visit } = useCase()
 
   const labOrders = ref<LabOrderSchema[]>([])
   const error = ref<string | null>(null)
@@ -62,11 +62,18 @@ export const useLab = createGlobalState(() => {
     })
   }
 
-  onCaseId((caseId: string | null) => {
-    if (!caseId) return
-    fetchLabInfo(caseId)
-    fetchLabOrders(caseId)
-  })
+  // This state is global, so follow every case switch; onCaseId only fires once.
+  watch(
+    () => visit.value?.case,
+    (caseId) => {
+      labOrders.value = []
+      labInfo.value = null
+      if (!caseId) return
+      fetchLabInfo(caseId)
+      fetchLabOrders(caseId)
+    },
+    { immediate: true },
+  )
 
   return {
     labOrders,

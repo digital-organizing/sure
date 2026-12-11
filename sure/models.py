@@ -2,11 +2,11 @@
 
 This includes clients, cases, and connections, as well as the questionnaires and the answers."""
 
+import os
 import secrets
 import uuid
 from datetime import timedelta
 
-from django.urls import reverse
 import phonenumbers
 from colorfield.fields import ColorField
 from django.conf import settings
@@ -16,17 +16,22 @@ from django.contrib.auth.password_validation import (
     validate_password,
 )
 from django.contrib.postgres.fields import ArrayField
+from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
 from django.db import models, transaction
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
+from django.utils.http import content_disposition_header
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from django_clamd.validators import validate_file_infection
 from html_sanitizer import Sanitizer
 from markdown import markdown
 from simple_history.models import HistoricalRecords
+from storages.backends.s3 import S3Storage
 
-from sure.validators import MimeTypeValidator
+from sure.validators import MimeTypeValidator, validate_fillable_pdf
 
 BASE_34 = "1234567890abcdefghijkmnopqrstuvwxyz"
 DIGITS = "0123456789"
@@ -60,6 +65,8 @@ class Case(models.Model):
         verbose_name=_("External ID"),
         help_text=_("An optional external ID for the case"),
     )
+
+    visit: "Visit"
 
     # pid = models.CharField(
     #     max_length=255,
@@ -195,15 +202,29 @@ class Contact(models.Model):
 
     @transaction.atomic
     def verify_token(self, token: str, case: Case) -> "Token | None":
-        """Verify if the given token is valid for this contact."""
-        valid_token = self.tokens.filter(
-            token=token,
+        """Verify if the given token is valid for this contact.
+
+        A wrong guess is counted against the open token; once it has used up its
+        attempts it is no longer accepted and a new one has to be requested. It
+        still counts as recent, so the resend interval limits how fast that goes.
+        """
+        open_tokens = self.tokens.select_for_update().filter(
             used_at__isnull=True,
             disabled=False,
             case=case,
-        ).first()
+        )
+        valid_token = next(
+            (
+                candidate
+                for candidate in open_tokens
+                if candidate.failed_attempts < settings.TOKEN_MAX_ATTEMPTS
+                and secrets.compare_digest(candidate.token, token)
+            ),
+            None,
+        )
 
         if valid_token is None:
+            open_tokens.update(failed_attempts=models.F("failed_attempts") + 1)
             return None
 
         valid_token.used_at = timezone.now()
@@ -270,6 +291,12 @@ class Token(models.Model):
         default=False,
         verbose_name=_("Disabled"),
         help_text=_("Whether this token is disabled and cannot be used"),
+    )
+
+    failed_attempts = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name=_("Failed Attempts"),
+        help_text=_("Number of wrong codes entered while this token was open"),
     )
 
     case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="tokens")
@@ -432,6 +459,30 @@ class BaseQuestion(models.Model):
         help_text=_("Regex validation for open text questions"),
     )
 
+    optional_for_centers = models.BooleanField(
+        default=False,
+        verbose_name=_("Optional for Centers"),
+        help_text=_(
+            "Whether this question is optional for centers, centers can opt-out of asking it."
+        ),
+    )
+
+    extra_for_centers = models.BooleanField(
+        default=False,
+        verbose_name=_("Extra for Centers"),
+        help_text=_(
+            "Whether this question is extra for centers, centers can opt-in to asking it."
+        ),
+    )
+
+    archived = models.BooleanField(
+        default=False,
+        verbose_name=_("Archived"),
+        help_text=_(
+            "No longer asked, the question only keeps its earlier answers for the export."
+        ),
+    )
+
     class Meta:
         abstract = True
         ordering = ["order"]
@@ -490,22 +541,6 @@ class ClientQuestion(BaseQuestion):
         default=False,
         verbose_name=_("Do Not Show Directly"),
         help_text=_("Do not show this question directly to the client"),
-    )
-
-    optional_for_centers = models.BooleanField(
-        default=False,
-        verbose_name=_("Optional for Centers"),
-        help_text=_(
-            "Whether this question is optional for centers, centers can opt-out of asking it."
-        ),
-    )
-
-    extra_for_centers = models.BooleanField(
-        default=False,
-        verbose_name=_("Extra for Centers"),
-        help_text=_(
-            "Whether this question is extra for centers, centers can opt-in to asking it."
-        ),
     )
 
     show_for_options = models.ManyToManyField(
@@ -681,6 +716,7 @@ class TestResultOption(models.Model):
     test_kind = models.ForeignKey(
         TestKind, on_delete=models.CASCADE, related_name="result_options"
     )
+    test_kind_id: int
     label = models.CharField(max_length=255, verbose_name=_("Label"))
     information_by_sms = models.BooleanField(
         default=False,
@@ -774,6 +810,10 @@ class VisitStatus(models.TextChoices):
     CONSULTANT_SUBMITTED = "consultant_submitted", _("Consultant Submitted")
     TESTS_RECORDED = "tests_recorded", _("Tests Recorded")
 
+    #: Results arrived from the laboratory and await a consultant's review.
+    #: Ingestion never publishes anything, so this status must not be treated
+    #: as "ready for the client" anywhere.
+    RESULTS_INGESTED = "results_ingested", _("Results Received from Lab")
     RESULTS_RECORDED = "results_recorded", _("Results Recorded")
     RESULTS_SENT = "results_sent", _("Results Sent")
     RESULTS_MISSED = "results_missed", _("Client missed results")
@@ -794,6 +834,11 @@ class Visit(models.Model):
 
     published_at = models.DateTimeField(
         null=True, blank=True, verbose_name=_("Published At")
+    )
+    #: Set when the client answers are first submitted. The status cannot tell,
+    #: as the consultant may record answers and tests before the client is done.
+    client_submitted_at = models.DateTimeField(
+        null=True, blank=True, verbose_name=_("Client Submitted At")
     )
     consultant = models.ForeignKey(
         "tenants.Consultant",
@@ -827,6 +872,8 @@ class Visit(models.Model):
 
     @property
     def results_visible_for_client(self) -> bool:
+        if self.case.location.hospital_mode:
+            return False
         return self.status in [VisitStatus.RESULTS_SENT, VisitStatus.RESULTS_SEEN]
 
     def save(self, *args, **kwargs):
@@ -923,6 +970,38 @@ ALLOWED_MIMETYPES = [
 ]
 
 
+def _unique_key(directory: str, filename: str) -> str:
+    """Storage key that cannot collide, whatever the file was called.
+
+    The name shown to users is kept in the database instead."""
+    extension = os.path.splitext(filename)[1].lower()
+    return f"{directory}/{uuid.uuid4().hex}{extension}"
+
+
+def visit_document_path(instance, filename: str) -> str:
+    return _unique_key(f"visit_documents/{instance.visit_id}", filename)
+
+
+def visit_export_path(instance, filename: str) -> str:
+    return _unique_key("visit_exports", filename)
+
+
+def signed_download_url(file, filename: str) -> str:
+    """Link to a stored file that downloads under ``filename``.
+
+    The storage key is a UUID, so the name is handed to S3 to send back as
+    Content-Disposition. Other storages only know the plain url."""
+    filename = filename or os.path.basename(file.name)
+    if isinstance(file.storage, S3Storage):
+        return file.storage.url(
+            file.name,
+            parameters={
+                "ResponseContentDisposition": content_disposition_header(True, filename)
+            },
+        )
+    return file.url
+
+
 class VisitDocument(models.Model):
     visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name="documents")
     name = models.CharField(
@@ -931,7 +1010,7 @@ class VisitDocument(models.Model):
         help_text=_("Name of the document"),
     )
     document = models.FileField(
-        upload_to="visit_documents/",
+        upload_to=visit_document_path,
         verbose_name=_("Document"),
         help_text=_("Document related to the visit"),
         validators=[
@@ -941,6 +1020,12 @@ class VisitDocument(models.Model):
             MimeTypeValidator(allowed_mimetypes=ALLOWED_MIMETYPES),
             validate_file_infection,
         ],
+    )
+    filename = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name=_("File Name"),
+        help_text=_("Name the document is downloaded as"),
     )
     uploaded_at = models.DateTimeField(auto_now_add=True, verbose_name=_("Uploaded At"))
     user = models.ForeignKey(
@@ -965,12 +1050,61 @@ class VisitDocument(models.Model):
         verbose_name_plural = _("Visit Documents")
         ordering = ["uploaded_at"]
 
+    def save(self, *args, **kwargs):
+        # A file that is not stored yet still carries the name it was uploaded with.
+        if (
+            not self.filename
+            and self.document
+            and not getattr(self.document, "_committed", True)
+        ):
+            self.filename = os.path.basename(self.document.name or "")
+        super().save(*args, **kwargs)
+
+    def download_link(self) -> str:
+        return signed_download_url(self.document, self.filename)
+
+
+class TestQuerySet(models.QuerySet):
+    def deleted(self):
+        return self.filter(deleted_at__isnull=False)
+
+    def not_deleted(self):
+        return self.filter(deleted_at__isnull=True)
+
+
+class ActiveTestManager(models.Manager):
+    """Default manager hiding tests a consultant marked as deleted.
+
+    Tests are never removed from the database, so this manager is what keeps
+    them out of exports, lab orders, result recording and client-facing views.
+    Use ``Test.all_objects`` when deleted tests must be visible (history, HL7
+    ingestion, admin). It deliberately does not expose ``deleted()``, which
+    could only ever return an empty queryset here.
+    """
+
+    def get_queryset(self):
+        return TestQuerySet(self.model, using=self._db).not_deleted()
+
+
+class AllTestManager(models.Manager):
+    """Manager including deleted tests, see ``ActiveTestManager``."""
+
+    def get_queryset(self) -> TestQuerySet:
+        return TestQuerySet(self.model, using=self._db)
+
+    def deleted(self) -> TestQuerySet:
+        return self.get_queryset().deleted()
+
+    def not_deleted(self) -> TestQuerySet:
+        return self.get_queryset().not_deleted()
+
 
 class Test(models.Model):
     visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name="tests")
     test_kind = models.ForeignKey(
         TestKind, on_delete=models.CASCADE, related_name="test_results"
     )
+    test_kind_id: int
     note = models.TextField(
         max_length=2000,
         blank=True,
@@ -988,9 +1122,46 @@ class Test(models.Model):
         help_text=_("The user who recorded the test"),
     )
 
+    deleted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        verbose_name=_("Deleted At"),
+        help_text=_("Timestamp when the test was marked as deleted"),
+    )
+    deleted_by = models.ForeignKey(
+        "auth.User",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="deleted_tests",
+        verbose_name=_("Deleted By"),
+        help_text=_("The user who marked the test as deleted"),
+    )
+
+    objects = ActiveTestManager()
+    all_objects = AllTestManager()
+
     results: models.QuerySet["TestResult"]
 
+    @property
+    def is_deleted(self) -> bool:
+        return self.deleted_at is not None
+
+    def mark_deleted(self, user=None):
+        """Mark the test as deleted without removing any data."""
+        self.deleted_at = timezone.now()
+        self.deleted_by = user
+        self.save(update_fields=["deleted_at", "deleted_by"])
+
+    def restore(self):
+        """Undo a previous mark_deleted()."""
+        self.deleted_at = None
+        self.deleted_by = None
+        self.save(update_fields=["deleted_at", "deleted_by"])
+
     class Meta:
+        base_manager_name = "all_objects"
         constraints = [
             models.UniqueConstraint(
                 fields=["visit", "test_kind"],
@@ -1037,6 +1208,7 @@ class TestResult(models.Model):
     result_option = models.ForeignKey(
         TestResultOption, on_delete=models.CASCADE, related_name="test_results"
     )
+    result_option_id: int
     test = models.ForeignKey(Test, on_delete=models.CASCADE, related_name="results")
     note = models.TextField(
         max_length=2000,
@@ -1089,11 +1261,17 @@ class VisitExport(models.Model):
     end_date = models.DateField(verbose_name=_("End Date"))
 
     file = models.FileField(
-        upload_to="visit_exports/",
+        upload_to=visit_export_path,
         null=True,
         blank=True,
         verbose_name=_("Exported File"),
         help_text=_("The exported file containing visit data"),
+    )
+    filename = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name=_("File Name"),
+        help_text=_("Name of the exported file as shown to users"),
     )
 
     error_message = models.TextField(
@@ -1118,7 +1296,9 @@ class VisitExport(models.Model):
     def download_url(self):
         if self.file:
             link = reverse("sure:download_visit_export", args=[self.pk])
-            return mark_safe(f'<a href="{link}" target="_blank">{self.file.name}</a>')  # nosec
+            return mark_safe(
+                f'<a href="{link}" target="_blank">{escape(self.filename or self.file.name)}</a>'
+            )  # nosec
         return None
 
     def __str__(self):
@@ -1142,3 +1322,182 @@ class VisitExportDownload(models.Model):
 
     def __str__(self):
         return f"Download of Visit Export {self.visit_export.pk} by {self.user.get_full_name()} at {self.downloaded_at}"
+
+
+class ReportForm(models.Model):
+    """A clinical report form, e.g. the BAG report of an HIV infection.
+
+    Consultants can download it prefilled with what SURE knows about a visit
+    whenever the latest result of one of the visit's tests is one of
+    ``result_options``. See ``sure.report_forms``."""
+
+    name = models.CharField(max_length=255, verbose_name=_("Name"))
+    result_options = models.ManyToManyField(
+        TestResultOption,
+        blank=True,
+        related_name="report_forms",
+        verbose_name=_("Result options"),
+        help_text=_(
+            "The form is offered for visits where the latest result of a test is one of these options."
+        ),
+    )
+
+    files: models.QuerySet["ReportFormFile"]
+
+    class Meta:
+        verbose_name = _("Report form")
+        verbose_name_plural = _("Report forms")
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class ReportFormFile(models.Model):
+    """The PDF of a report form in one language.
+
+    Every language version has its own field mapping: the versions are separate
+    PDFs and nothing guarantees that they share their field names."""
+
+    form = models.ForeignKey(ReportForm, on_delete=models.CASCADE, related_name="files")
+    language = models.CharField(
+        max_length=10, choices=settings.LANGUAGES, verbose_name=_("Language")
+    )
+    pdf = models.FileField(
+        upload_to="report_forms/",
+        verbose_name=_("PDF"),
+        help_text=_(
+            "A fillable PDF. Its fields are read on upload; fields that keep their name in a new version keep their mapping."
+        ),
+        validators=[
+            FileExtensionValidator(allowed_extensions=["pdf"]),
+            MimeTypeValidator(allowed_mimetypes=["application/pdf"]),
+            validate_fillable_pdf,
+            validate_file_infection,
+        ],
+    )
+    page_count = models.PositiveIntegerField(default=0, editable=False)
+    updated_at = models.DateTimeField(auto_now=True, verbose_name=_("Updated At"))
+
+    report_fields: models.QuerySet["ReportField"]
+
+    class Meta:
+        verbose_name = _("Report form file")
+        verbose_name_plural = _("Report form files")
+        ordering = ["form__name", "language"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["form", "language"], name="unique_report_form_file_language"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.form.name} ({self.language})"
+
+    def save(self, *args, **kwargs):
+        # A newly assigned upload stays uncommitted until the storage has it.
+        pdf_replaced = bool(self.pdf) and not self.pdf._committed  # ty: ignore[missing-attribute]
+        super().save(*args, **kwargs)
+        if pdf_replaced:
+            # The service module imports the models, so it cannot be imported at the top.
+            from sure.report_forms import sync_fields
+
+            sync_fields(self)
+
+
+class ReportFieldKind(models.TextChoices):
+    TEXT = "text", _("Text")
+    CHECKBOX = "checkbox", _("Checkbox")
+    UNSUPPORTED = "unsupported", _("Not supported")
+
+
+class ReportSource(models.TextChoices):
+    """Where the value of a report field comes from, see ``sure.report_forms``."""
+
+    GENDER = "gender", _("Client gender (w, m, mtf, ftm)")
+    CLIENT_ANSWER = "client_answer", _("Client answer")
+    CONSULTANT_ANSWER = "consultant_answer", _("Consultant answer")
+    RESULT_DATE = "result_date", _("Date of the result")
+    RESULT_OPTION = "result_option", _("Result option (ID)")
+    LABORATORY = "laboratory", _("Laboratory of the location")
+    DOCTOR = "doctor", _("Doctor (location and user)")
+    TODAY = "today", _("Today")
+    FIXED = "fixed", _("Fixed value")
+
+
+ANSWER_SOURCES = (ReportSource.CLIENT_ANSWER, ReportSource.CONSULTANT_ANSWER)
+
+
+class ReportField(models.Model):
+    """A field of a report form PDF and where its value comes from."""
+
+    file = models.ForeignKey(
+        ReportFormFile, on_delete=models.CASCADE, related_name="report_fields"
+    )
+    number = models.PositiveIntegerField(
+        verbose_name=_("Number"), help_text=_("Number of the field in the preview")
+    )
+    name = models.CharField(max_length=255, verbose_name=_("Field name"))
+    kind = models.CharField(
+        max_length=20, choices=ReportFieldKind.choices, verbose_name=_("Kind")
+    )
+    date_format = models.CharField(
+        max_length=30,
+        blank=True,
+        verbose_name=_("Date format"),
+        help_text=_("Date format the PDF expects, e.g. dd/mm/yyyy"),
+    )
+
+    source = models.CharField(
+        max_length=30,
+        choices=ReportSource.choices,
+        blank=True,
+        verbose_name=_("Source"),
+    )
+    question_code = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name=_("Question code"),
+        help_text=_("Answer sources: code of the question"),
+    )
+    value = models.CharField(
+        max_length=255,
+        blank=True,
+        verbose_name=_("Value"),
+        help_text=_(
+            "Checkboxes: tick when the source has one of these comma-separated values "
+            "(option codes, gender, result option IDs), leave empty to tick whenever the "
+            "source has a value. Fixed value: the text to fill in."
+        ),
+    )
+
+    class Meta:
+        verbose_name = _("Report field")
+        verbose_name_plural = _("Report fields")
+        ordering = ["number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["file", "name"], name="unique_report_field_name"
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        if self.source and self.kind == ReportFieldKind.UNSUPPORTED:
+            raise ValidationError({"source": _("This kind of field cannot be filled.")})
+        if self.source in ANSWER_SOURCES:
+            questions = (
+                ClientQuestion
+                if self.source == ReportSource.CLIENT_ANSWER
+                else ConsultantQuestion
+            )
+            if not self.question_code:
+                raise ValidationError(
+                    {"question_code": _("Answer sources need a question code.")}
+                )
+            if not questions.objects.filter(code=self.question_code).exists():
+                raise ValidationError(
+                    {"question_code": _("There is no question with this code.")}
+                )

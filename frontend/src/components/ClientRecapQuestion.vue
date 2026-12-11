@@ -6,7 +6,6 @@ import { useTexts } from '@/composables/useTexts'
 
 const props = defineProps<{
   question: ClientQuestionSchema
-  index: number
 }>()
 
 const answersStore = userAnswersStore()
@@ -24,12 +23,10 @@ const selectedChoiceText = computed(() => {
 </script>
 
 <template>
-  <div class="client-recap-question-grid">
-    <div class="client-recap-question-text">{{ props.index + 1 }}.</div>
+  <div class="client-recap-question">
     <div class="client-recap-question-text">
       {{ question.question_text }}
     </div>
-    <div></div>
     <div class="client-recap-question-answer">
       {{ selectedChoiceText || t('client-recap-no-answer') }}
     </div>
@@ -37,12 +34,7 @@ const selectedChoiceText = computed(() => {
 </template>
 
 <style scoped>
-.client-recap-question-grid {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-auto-rows: auto;
-  column-gap: 8px;
-  row-gap: 0px;
+.client-recap-question {
   padding-bottom: 8px;
 }
 .client-recap-question-text {

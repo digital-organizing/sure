@@ -1,7 +1,7 @@
 from django.contrib.auth.models import User
-from ninja import Field, ModelSchema
+from ninja import Field, ModelSchema, Schema
 
-from tenants.models import InformationBanner, Advertisement, Location, Tag, Tenant
+from tenants.models import Advertisement, InformationBanner, Location, Tag, Tenant
 
 
 class TenantSchema(ModelSchema):
@@ -13,7 +13,15 @@ class TenantSchema(ModelSchema):
 class LocationSchema(ModelSchema):
     class Meta:
         model = Location
-        fields = ["id", "name", "tenant", "phone_number", "address", "opening_hours"]
+        fields = [
+            "id",
+            "name",
+            "tenant",
+            "phone_number",
+            "address",
+            "opening_hours",
+            "hospital_mode",
+        ]
 
     tenant: TenantSchema
 
@@ -42,3 +50,7 @@ class AdvertisementSchema(ModelSchema):
     class Meta:
         model = Advertisement
         fields = ["id", "name", "content"]
+
+
+class DoneInstructionsSchema(Schema):
+    done_instructions: str | None = None

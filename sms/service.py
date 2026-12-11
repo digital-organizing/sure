@@ -1,11 +1,22 @@
+import logging
 from enum import Enum
 
 import requests
 from django.conf import settings
 from tenacity import retry, stop_after_attempt, wait_fixed
 
-from sms.models import SMSMessage
-from tenants.models import Tenant
+from sms.models import SMSCategory, SMSMessage
+from tenants.models import Location
+
+logger = logging.getLogger(__name__)
+
+HOSPITAL_MODE_BLOCKED_CATEGORIES = frozenset(
+    {
+        SMSCategory.RESULTS_LINK,
+        SMSCategory.REMINDER,
+        SMSCategory.VERIFICATION_CODE,
+    }
+)
 
 
 class SMSUpStatus(Enum):
@@ -21,6 +32,10 @@ class SMSUpStatus(Enum):
     UNKNOWN_ERROR = -99
 
 
+class SMSError(Exception):
+    """Raised when SMS Up did not accept or send the message."""
+
+
 @retry(stop=stop_after_attempt(3), wait=wait_fixed(1))
 def _send_sms(to: str, body: str):
     headers = {
@@ -28,8 +43,7 @@ def _send_sms(to: str, body: str):
         "Accept": "application/json",
     }
 
-    if to.startswith("+"):  # API requires no '+' sign
-        to = to[1:]
+    to = to.removeprefix("+")
 
     params = {
         "to": to,
@@ -55,21 +69,34 @@ def _send_sms(to: str, body: str):
     status_code = data.get("status", SMSUpStatus.UNKNOWN_ERROR.value)
 
     if status_code not in [SMSUpStatus.OK.value, SMSUpStatus.MODERATION.value]:
-        raise Exception(f"Failed to send SMS: {data}")
+        raise SMSError(f"Failed to send SMS: {data}")
 
     if data.get("sent") != 1:
-        raise Exception(f"SMS not sent: {data}")
+        raise SMSError(f"SMS not sent: {data}")
 
     return data
 
 
-def send_sms(to: str, body: str, tenant: Tenant) -> None:
-    """Send an SMS message via SMS Up, uses settings from Django settings."""
+def send_sms(to: str, body: str, location: Location, category: SMSCategory) -> None:
+    """Send an SMS message via SMS Up, uses settings from Django settings.
+
+    Location and category are recorded so the usage can be billed per tenant.
+    """
+    if location.hospital_mode and category in HOSPITAL_MODE_BLOCKED_CATEGORIES:
+        logger.warning(
+            "Refusing to send %s SMS for hospital-mode location %s (id=%s)",
+            category,
+            location.name,
+            location.pk,
+        )
+        return
 
     data = _send_sms(to, body)
 
     SMSMessage.objects.create(
         to=to,
         response=data,
-        tenant=tenant,
+        tenant=location.tenant,
+        location=location,
+        category=category,
     )

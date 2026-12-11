@@ -3,6 +3,7 @@ import { sureApiGetNonSmsResults, sureApiGetPhoneNumber, type TestSchema } from 
 import CaseNoteComponent from '@/components/CaseNoteComponent.vue'
 import ClientResult from '@/components/ClientResult.vue'
 import DocumentUploadComponent from '@/components/DocumentUploadComponent.vue'
+import ReportFormsComponent from '@/components/ReportFormsComponent.vue'
 import { useCase } from '@/composables/useCase'
 import { useResults } from '@/composables/useResults'
 import { useTexts } from '@/composables/useTexts'
@@ -107,12 +108,17 @@ function makeCall(number: string) {
       </div>
     </section>
 
+    <ReportFormsComponent class="row" :caseId="props.caseId" />
+
     <section class="row">
-      <CaseNoteComponent class="row" />
+      <CaseNoteComponent class="row" :locked="caseStatus?.value == 'not_available'" />
     </section>
 
     <section class="row">
-      <DocumentUploadComponent :caseId="props.caseId" />
+      <DocumentUploadComponent
+        :caseId="props.caseId"
+        :locked="caseStatus?.value == 'not_available'"
+      />
     </section>
   </div>
 
@@ -160,7 +166,11 @@ function makeCall(number: string) {
       ></Button>
       <Button
         :label="t('publish-results').value"
-        v-if="['results_recorded', 'tests_recorded'].includes(caseStatus?.value || '')"
+        v-if="
+          ['results_ingested', 'results_recorded', 'tests_recorded'].includes(
+            caseStatus?.value || '',
+          )
+        "
         severity="primary"
         @click="onPublishResults"
       ></Button>

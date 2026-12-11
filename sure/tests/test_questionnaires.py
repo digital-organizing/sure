@@ -1,8 +1,12 @@
-# ty: ignore[invalid-assignment,unresolved-attribute]
+# ty: ignore[invalid-assignment]
+import io
+
 import pandas as pd
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.test import TestCase
+from django.urls import reverse
+from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from sure.api import prefetch_questionnaire
 from sure.models import (
@@ -10,10 +14,15 @@ from sure.models import (
     ClientQuestion,
     ConsultantOption,
     ConsultantQuestion,
+    QuestionFormats,
     Questionnaire,
     Section,
 )
-from sure.questionnaire import import_client_questions, import_consultant_questions
+from sure.questionnaire import (
+    import_client_questions,
+    import_consultant_questions,
+    questionnaires_workbook,
+)
 from tenants.models import Location, Tenant
 
 
@@ -107,6 +116,64 @@ class TestQuestionnaireImport(TestCase):
                 self.assertNotEqual(question.id, excluded_ids[0])
                 self.assertNotEqual(question.id, excluded_ids[1])
                 self.assertNotEqual(question.id, excluded_ids[2])
+
+    def test_optional_and_extra_consultant_questions(self):
+        questionnaire = Questionnaire.objects.create(name="Test Questionnaire")
+        regular = ConsultantQuestion.objects.create(
+            questionnaire=questionnaire, question_text="Regular", code="C1", order=0
+        )
+        optional_kept = ConsultantQuestion.objects.create(
+            questionnaire=questionnaire,
+            question_text="Optional kept",
+            code="C2",
+            order=1,
+            optional_for_centers=True,
+        )
+        optional_excluded = ConsultantQuestion.objects.create(
+            questionnaire=questionnaire,
+            question_text="Optional excluded",
+            code="C3",
+            order=2,
+            optional_for_centers=True,
+        )
+        extra_included = ConsultantQuestion.objects.create(
+            questionnaire=questionnaire,
+            question_text="Extra included",
+            code="C4",
+            order=3,
+            extra_for_centers=True,
+        )
+        ConsultantQuestion.objects.create(
+            questionnaire=questionnaire,
+            question_text="Extra not included",
+            code="C5",
+            order=4,
+            extra_for_centers=True,
+        )
+
+        user = User.objects.create_user(username="testuser", password="testpass")
+        tenant = Tenant.objects.create(name="Test Tenant", owner=user)
+        location = Location.objects.create(name="Test Location", tenant=tenant)
+        other_location = Location.objects.create(name="Other Location", tenant=tenant)
+        location.excluded_consultant_questions.set([optional_excluded])
+        location.included_consultant_questions.set([extra_included])
+
+        result = prefetch_questionnaire(location=location, internal=True).get(
+            pk=questionnaire.pk
+        )
+        self.assertEqual(
+            list(result.consultant_questions.all()),
+            [regular, optional_kept, extra_included],
+        )
+
+        # Settings of one location do not affect other locations
+        result = prefetch_questionnaire(location=other_location, internal=True).get(
+            pk=questionnaire.pk
+        )
+        self.assertEqual(
+            list(result.consultant_questions.all()),
+            [regular, optional_kept, optional_excluded],
+        )
 
 
 class TestQuestionnaireDuplication(TestCase):
@@ -340,3 +407,105 @@ class TestQuestionnaireDuplication(TestCase):
 
         with self.assertRaises(PermissionDenied):
             q_admin.duplicate_questionnaire_action(request, object_id=1)
+
+
+class TestQuestionnaireExport(TestCase):
+    def setUp(self):
+        self.questionnaire = Questionnaire.objects.create(name="VCT")
+        section = self.questionnaire.sections.create(
+            title="About you", description="Tell us about yourself", order=0
+        )
+        self.status = section.client_questions.create(
+            code="HIVSTATUS", question_text="Have you ever been diagnosed with HIV?"
+        )
+        self.status.options.create(code="1", text="Yes", order=0)
+        no = self.status.options.create(code="0", text="No", order=1)
+        not_sure = self.status.options.create(code="98", text="I'm not sure.", order=2)
+        test = section.client_questions.create(
+            code="HIVNEG_TEST",
+            question_text="When was your last HIV test?",
+            order=1,
+            extra_for_centers=True,
+        )
+        test.show_for_options.set([no, not_sure])
+        section.client_questions.create(
+            code="BIRTHYEAR",
+            question_text="What is your year of birth?",
+            format=QuestionFormats.OPEN_TEXT,
+            validation=r"^\d{4}$",
+            order=2,
+        )
+        consultant = self.questionnaire.consultant_questions.create(
+            code="TOPICS",
+            question_text="Topics",
+            format=QuestionFormats.MULTIPLE_CHOICE,
+        )
+        consultant.options.create(code="96", text="Other", allow_text=True, order=0)
+        consultant.options.create(code="0", text="None", exclusive=True, order=1)
+
+    def _rows(self, content, sheet_name="VCT"):
+        df = pd.read_excel(io.BytesIO(content), sheet_name=sheet_name, dtype=str)
+        return df.fillna("")
+
+    def test_codebook_layout(self):
+        df = self._rows(questionnaires_workbook([self.questionnaire]))
+
+        self.assertEqual(
+            list(df.columns[:7]),
+            ["Nr", "Item", "Code", "Format", "Specials", "EN", "EN Label"],
+        )
+        self.assertEqual(df.iloc[0]["Nr"], "CLIENT QUESTIONNAIRE")
+        self.assertEqual(df.iloc[1]["EN"], "About you\nTell us about yourself")
+
+        status = df[df["Item"] == "HIVSTATUS"].iloc[0]
+        self.assertEqual(status["Nr"], "1_01")
+        self.assertEqual(status["Format"], "Single choice")
+        self.assertEqual(status["Specials"], "-")
+
+        test = df[df["Item"] == "HIVNEG_TEST"].iloc[0]
+        self.assertEqual(
+            test["Specials"],
+            "Conditional: HIVSTATUS = 0 OR 98; Opt-in for centres",
+        )
+        birthyear = df[df["Item"] == "BIRTHYEAR"].iloc[0]
+        self.assertEqual(birthyear["Format"], "Four-digit number")
+
+        options = df.iloc[3:6]
+        self.assertEqual(list(options["Code"]), ["1", "0", "98"])
+        self.assertEqual(list(options["EN"]), ["Yes", "No", "I'm not sure."])
+
+        consultant_start = df.index[df["Nr"] == "CONSULTANT QUESTIONNAIRE"][0]
+        consultant = df.iloc[consultant_start + 1 :]
+        self.assertEqual(consultant.iloc[0]["Item"], "TOPICS")
+        self.assertEqual(consultant.iloc[0]["Format"], "Multiple choice")
+        self.assertEqual(list(consultant["Specials"])[1:], ["Allow text", "Exclusive"])
+
+    def test_one_sheet_per_questionnaire(self):
+        other = Questionnaire.objects.create(name="VCT")
+        sheets = pd.read_excel(
+            io.BytesIO(questionnaires_workbook([self.questionnaire, other])),
+            sheet_name=None,
+        )
+        self.assertEqual(list(sheets), ["VCT", "VCT (2)"])
+
+    def test_admin_detail_action(self):
+        user = User.objects.create_user(
+            username="admin", password="pw", is_staff=True, is_superuser=True
+        )
+        device = TOTPDevice.objects.create(user=user, name="default", confirmed=True)
+        self.client.force_login(user)
+        session = self.client.session
+        session["otp_device_id"] = device.persistent_id
+        session.save()
+
+        response = self.client.get(
+            reverse(
+                "admin:sure_questionnaire_export_xlsx_action",
+                args=[self.questionnaire.pk],
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("questionnaire_vct.xlsx", response["Content-Disposition"])
+        df = self._rows(response.content)
+        self.assertIn("HIVSTATUS", list(df["Item"]))

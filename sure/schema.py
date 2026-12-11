@@ -468,6 +468,7 @@ class CaseListingSchema(ModelSchema):
     external_id: str
     tags: list[str]
     language: str = Field(..., alias="case.language")
+    hospital_mode: bool = Field(..., alias="case.location.hospital_mode")
 
     class Meta:
         model = Visit
@@ -501,6 +502,14 @@ class CaseListingSchema(ModelSchema):
     @staticmethod
     def resolve_last_modified_at(visit: Visit) -> str:
         return getattr(visit, "last_modified_at", visit.created_at).isoformat()
+
+
+class VisitDetailSchema(CaseListingSchema):
+    #: The case belongs to another tenant than the requesting consultant's.
+    #: Set by the view, as it depends on who is asking.
+    other_tenant: bool = False
+    location_id: int = Field(..., alias="case.location_id")
+    tenant_id: int = Field(..., alias="case.location.tenant_id")
 
 
 class TestBundleSchema(ModelSchema):
@@ -588,6 +597,7 @@ class TestSchema(ModelSchema):
             "note",
             "user",
             "created_at",
+            "deleted_at",
         ]
 
     results: list[TestResultSchema]
@@ -603,6 +613,7 @@ class FlatTestSchema(ModelSchema):
             "note",
             "user",
             "created_at",
+            "deleted_at",
         ]
 
     label: str = Field(..., alias="test_kind.name")
@@ -622,6 +633,11 @@ class FlatTestResultSchema(ModelSchema):
 
     label: str = Field(..., alias="result_option.label")
     test: FlatTestSchema
+
+
+class SendTokenResponse(StatusSchema):
+    #: How long the client has to wait before a new token can be requested.
+    resend_after_seconds: int
 
 
 class PhoneNumberSchema(Schema):
@@ -690,12 +706,13 @@ class DocumentSchema(ModelSchema):
             "hidden",
         ]
 
-    user: UserSchema
+    # Documents ingested from HL7 lab results have no uploading user.
+    user: UserSchema | None = None
     link: str
 
     @staticmethod
     def resolve_link(document: VisitDocument) -> str:
-        return document.document.url
+        return document.download_link()
 
 
 class DocumentAccessSchema(Schema):
@@ -743,3 +760,9 @@ class CaseHistory(Schema):
     tests: list[FlatTestSchema]
     test_results: list[FlatTestResultSchema]
     log: list[LogEntrySchema]
+
+
+class AvailableReportFormSchema(Schema):
+    id: int
+    name: str
+    languages: list[str]

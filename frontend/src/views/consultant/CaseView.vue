@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useCase } from '@/composables/useCase'
+import { useLocations } from '@/composables/useLocations'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { formatDate, useClipboard, useTitle } from '@vueuse/core'
@@ -17,38 +18,44 @@ const props = defineProps<{
   caseId: string
 }>()
 
-const navItems = computed(() => [
-  {
-    label: t('nav-client').value,
-    routeName: 'consultant-client-answers',
-    status: 'client_submitted',
-  },
-  {
-    label: t('nav-consultant').value,
-    routeName: 'consultant-questionnaire',
-    status: 'consultant_submitted',
-  },
-  {
-    label: t('nav-tests').value,
-    routeName: 'consultant-tests',
-    status: 'tests_recorded',
-  },
-  {
-    label: t('nav-summary').value,
-    routeName: 'consultant-case-summary',
-    status: 'summary',
-  },
-  {
-    label: t('nav-results').value,
-    routeName: 'consultant-results',
-    status: 'results_recorded',
-  },
-  {
-    label: t('nav-communication').value,
-    routeName: 'consultant-communication',
-    status: 'results_sent',
-  },
-])
+const navItems = computed(() => {
+  const items = [
+    {
+      label: t('nav-client').value,
+      routeName: 'consultant-client-answers',
+      status: 'client_submitted',
+    },
+    {
+      label: t('nav-consultant').value,
+      routeName: 'consultant-questionnaire',
+      status: 'consultant_submitted',
+    },
+    {
+      label: t('nav-tests').value,
+      routeName: 'consultant-tests',
+      status: 'tests_recorded',
+    },
+    {
+      label: t('nav-summary').value,
+      routeName: 'consultant-case-summary',
+      status: 'summary',
+    },
+    {
+      label: t('nav-results').value,
+      routeName: 'consultant-results',
+      status: 'results_recorded',
+    },
+    {
+      label: t('nav-communication').value,
+      routeName: 'consultant-communication',
+      status: 'results_sent',
+    },
+  ]
+  if (visit.value?.hospital_mode) {
+    return items.filter((item) => item.routeName !== 'consultant-communication')
+  }
+  return items
+})
 
 const title = computed(() => 'Case ' + props.caseId + ' - Case View')
 
@@ -68,7 +75,33 @@ function formatTimestamp(timestamp: string | null | undefined): string {
   return formatDate(new Date(timestamp), 'DD.MM.YYYY HH:mm')
 }
 
-const { visit, setCaseId, relatedCases, loading, setCaseStatus, updateInternalId } = useCase()
+const { visit, setCaseId, relatedCases, loading, setCaseStatus, updateInternalId, updateLocation } =
+  useCase()
+
+const { locations } = useLocations()
+const editLocation = ref(false)
+const newLocationId = ref<number | null>(null)
+
+// A case can only move to locations of its own tenant the user works at.
+const movableLocations = computed(() =>
+  locations.value.filter((location) => location.tenant.id === visit.value?.tenant_id),
+)
+
+const canChangeLocation = computed(() =>
+  movableLocations.value.some((location) => location.id !== visit.value?.location_id),
+)
+
+async function saveLocation() {
+  if (newLocationId.value === null) {
+    return
+  }
+  const detail = await updateLocation(newLocationId.value)
+  if (detail) {
+    toast.add({ severity: 'error', summary: detail, life: 5000 })
+    return
+  }
+  editLocation.value = false
+}
 
 function isStatusDone(status: string): boolean {
   const caseStatusIndex = indexForStatus(visit.value?.status || '')
@@ -148,7 +181,9 @@ onMounted(async () => {
   if (props.caseId !== visit.value?.case) {
     await setCaseId(props.caseId)
   }
-  if (router.currentRoute.value.name !== 'consultant-case') {
+  // No visit when loading failed, e.g. the session expired and the user is
+  // already on the way to the login.
+  if (router.currentRoute.value.name !== 'consultant-case' || !visit.value) {
     return
   }
   newExternalId.value = cleanId(visit.value?.external_id || '')
@@ -161,6 +196,8 @@ onMounted(async () => {
       router.replace({ name: 'consultant-tests', params: { caseId: props.caseId } })
       break
     case 'tests_recorded':
+    // Lab results arrived: the consultant reviews them before publishing.
+    case 'results_ingested':
       router.replace({ name: 'consultant-results', params: { caseId: props.caseId } })
       break
     case 'results_seen':
@@ -171,7 +208,10 @@ onMounted(async () => {
     case 'results_sent':
     case 'results_missed':
     case 'communication':
-      router.replace({ name: 'consultant-communication', params: { caseId: props.caseId } })
+      router.replace({
+        name: visit.value.hospital_mode ? 'consultant-case-summary' : 'consultant-communication',
+        params: { caseId: props.caseId },
+      })
       break
     default:
       router.replace({ name: 'consultant-client-answers', params: { caseId: props.caseId } })
@@ -183,6 +223,16 @@ watch(
   (newCaseId) => {
     setCaseId(newCaseId)
   },
+)
+
+watch(
+  [() => visit.value?.hospital_mode, () => router.currentRoute.value.name],
+  ([hospitalMode, routeName]) => {
+    if (hospitalMode && routeName === 'consultant-communication') {
+      router.replace({ name: 'consultant-case-summary', params: { caseId: props.caseId } })
+    }
+  },
+  { immediate: true },
 )
 </script>
 
@@ -210,7 +260,38 @@ watch(
         <div></div>
         <div class="case-field">
           <span class="label">{{ t('location') }}</span>
-          <span class="value">{{ visit?.location }}</span>
+          <div class="inline-edit">
+            <span class="value" v-if="!editLocation">{{ visit?.location }}</span>
+            <Button
+              v-if="!editLocation && canChangeLocation"
+              icon="pi pi-pencil"
+              severity="secondary"
+              size="small"
+              @click="((editLocation = true), (newLocationId = visit?.location_id ?? null))"
+            />
+            <Select
+              v-if="editLocation"
+              v-model="newLocationId"
+              :options="movableLocations"
+              option-label="name"
+              option-value="id"
+              size="small"
+            />
+            <Button
+              v-if="editLocation"
+              icon="pi pi-check"
+              severity="success"
+              size="small"
+              @click="saveLocation()"
+            />
+            <Button
+              v-if="editLocation"
+              icon="pi pi-times"
+              severity="secondary"
+              size="small"
+              @click="editLocation = false"
+            />
+          </div>
         </div>
         <div class="case-field">
           <span class="label">{{ t('last-modification') }}</span>
@@ -351,7 +432,8 @@ article {
   gap: 1rem;
 }
 
-.external-edit {
+.external-edit,
+.inline-edit {
   width: 100%;
   display: flex;
   align-items: center;
@@ -359,7 +441,8 @@ article {
   gap: 0.5rem;
 }
 
-.external-edit .p-inputtext {
+.external-edit .p-inputtext,
+.inline-edit .p-select {
   flex: 1 1 auto;
   width: 0;
 }

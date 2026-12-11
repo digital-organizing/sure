@@ -6,7 +6,7 @@ import {
   sureApiGetVisitClientAnswers,
   sureApiGetVisitConsultantAnswers,
   sureApiListClientCases,
-  type CaseListingSchema,
+  type VisitDetailSchema,
   type ConsultantAnswerSchema,
   sureApiGetCaseInternal,
   sureApiSubmitCase,
@@ -34,6 +34,7 @@ import {
   sureApiPublishCaseResults,
   sureApiUpdateCaseStatus,
   sureApiUpdateCaseInternalId,
+  sureApiUpdateCaseLocation,
 } from '@/client'
 import { computed, nextTick, ref } from 'vue'
 import { createGlobalState } from '@vueuse/core'
@@ -41,7 +42,7 @@ import { consultantAnswersStore, userAnswersStore } from '@/stores/answers'
 import { useTexts } from './useTexts'
 
 export const useCase = createGlobalState(() => {
-  const visit = ref<CaseListingSchema | null>(null)
+  const visit = ref<VisitDetailSchema | null>(null)
   const relatedCases = ref<RelatedCaseSchema[] | null>(null)
   const clientAnswers = ref<ClientAnswerSchema[] | null>(null)
   const consultantAnswers = ref<ConsultantAnswerSchema[] | null>(null)
@@ -277,7 +278,7 @@ export const useCase = createGlobalState(() => {
   async function executeApiCall<T>(
     apiCall: () => Promise<T>,
     errorMessagePrefix: string,
-    onSuccess: () => Promise<void> | void
+    onSuccess: () => Promise<void> | void,
   ) {
     if (!visit.value) {
       error.value = 'No visit selected.'
@@ -321,18 +322,19 @@ export const useCase = createGlobalState(() => {
     await executeApiCall(
       () => sureApiAddCaseNote({ path: { pk: visit.value!.case }, body: { content } }),
       'Failed to create case note',
-      fetchCaseNotes
+      fetchCaseNotes,
     )
   }
 
   async function setCaseNoteHidden(id: number, hidden: boolean) {
     await executeApiCall(
-      () => sureApiSetCaseNoteHidden({
-        path: { pk: visit.value!.case, note_pk: id },
-        body: { hidden },
-      }),
+      () =>
+        sureApiSetCaseNoteHidden({
+          path: { pk: visit.value!.case, note_pk: id },
+          body: { hidden },
+        }),
       'Failed to set case note hidden',
-      fetchCaseNotes
+      fetchCaseNotes,
     )
   }
 
@@ -384,12 +386,13 @@ export const useCase = createGlobalState(() => {
 
   async function setDocumentHidden(documentId: number, hidden: boolean) {
     await executeApiCall(
-      () => sureApiSetDocumentHidden({
-        path: { pk: visit.value!.case, doc_pk: documentId },
-        body: { hidden },
-      }),
+      () =>
+        sureApiSetDocumentHidden({
+          path: { pk: visit.value!.case, doc_pk: documentId },
+          body: { hidden },
+        }),
       'Failed to set document hidden',
-      fetchDocuments
+      fetchDocuments,
     )
   }
 
@@ -685,6 +688,27 @@ export const useCase = createGlobalState(() => {
       })
   }
 
+  // Returns the error detail if the case could not be moved, null otherwise.
+  async function updateLocation(locationId: number): Promise<string | null> {
+    if (!visit.value) {
+      return 'No visit selected.'
+    }
+    if (locationId === visit.value.location_id) {
+      return null
+    }
+    const response = await sureApiUpdateCaseLocation({
+      body: { location_id: locationId },
+      path: { pk: visit.value.case },
+    })
+    if (response.error) {
+      const detail = (response.error as { detail?: string }).detail || 'Failed to update location'
+      error.value = detail
+      return detail
+    }
+    await Promise.all([fetchCaseHistory(), fetchVisitDetails()])
+    return null
+  }
+
   onLanguageChange(async () => {
     if (selectedVisitId.value) {
       await fetchClientSchema()
@@ -736,5 +760,6 @@ export const useCase = createGlobalState(() => {
     publishResults,
     onCaseRefresh,
     updateInternalId,
+    updateLocation,
   }
 })

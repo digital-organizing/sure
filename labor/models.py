@@ -1,7 +1,10 @@
-from django.db import models
+import re
+
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
+from django.db import models
 from simple_history.models import HistoricalRecords
+
 # Create your models here.
 
 
@@ -166,7 +169,27 @@ class HL7Result(models.Model):
         Laboratory, on_delete=models.CASCADE, related_name="hl7_results"
     )
 
+    attempts = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of failed processing attempts. Once the limit is "
+        "reached the result is left alone until someone retries it.",
+    )
+
     logs = models.TextField(blank=True, help_text="Processing logs and errors")
+
+    def __str__(self):
+        return f"HL7 result #{self.pk} ({self.laboratory})"
+
+    @property
+    def is_abandoned(self) -> bool:
+        from labor.tasks import MAX_PROCESSING_ATTEMPTS
+
+        return self.processed_at is None and self.attempts >= MAX_PROCESSING_ATTEMPTS
+
+    class Meta:
+        verbose_name = "HL7 Result"
+        verbose_name_plural = "HL7 Results"
+        ordering = ["-created_at"]
 
 
 class LabResult(models.Model):
@@ -193,6 +216,15 @@ class LabResult(models.Model):
         verbose_name_plural = "Lab Results"
 
 
+#: HL7 delimiters, whitespace and list separators cannot be part of an OBX-3 code.
+_RESULT_CODE = re.compile(r"^[^\s,;|^~\\&]+$")
+
+
+def is_single_result_code(code: str) -> bool:
+    """Whether ``code`` is one OBX-3 code and not a list of them."""
+    return bool(_RESULT_CODE.match(code))
+
+
 class TestProfile(models.Model):
     laboratory = models.ForeignKey(
         Laboratory,
@@ -204,6 +236,9 @@ class TestProfile(models.Model):
         on_delete=models.CASCADE,
         help_text="Test kind associated with this profile",
     )
+    laboratory_id: int
+    test_kind_id: int
+    result_mappings: models.QuerySet["ResultMapping"]
 
     profile_name = models.CharField(
         max_length=255, help_text="Name of the test profile (lab)"
@@ -268,6 +303,50 @@ class TestProfile(models.Model):
         return f"{self.profile_name} ({self.laboratory.name})"
 
     def clean(self):
+        errors = {}
+        if self.materials:
+            if any("\n" in m or "\r" in m for m in self.materials):
+                errors["materials"] = (
+                    "Materials must be comma-separated without line breaks (e.g. 'Serum, EDTA')."
+                )
+            else:
+                self.materials = [m.strip() for m in self.materials]
+
+        if self.material_codes:
+            if any("\n" in c or "\r" in c for c in self.material_codes):
+                errors["material_codes"] = (
+                    "Material codes must be comma-separated without line breaks (e.g. 'S, E')."
+                )
+            else:
+                self.material_codes = [c.strip() for c in self.material_codes]
+
+        self.result_label = self.result_label.strip()
+        if self.result_label:
+            if not is_single_result_code(self.result_label):
+                errors["result_label"] = (
+                    "Enter the single code the laboratory sends in OBX-3, e.g. "
+                    "'CMT'. Results are matched on the exact code, so a list "
+                    "such as 'CMT, TRES' never matches."
+                )
+            elif self.laboratory_id:
+                other = (
+                    TestProfile.objects.filter(
+                        laboratory_id=self.laboratory_id,
+                        result_label=self.result_label,
+                    )
+                    .exclude(pk=self.pk)
+                    .select_related("test_kind")
+                    .first()
+                )
+                if other:
+                    errors["result_label"] = (
+                        f"Result code {self.result_label} is already used by "
+                        f"{other.test_kind}; a result can only reach one test."
+                    )
+
+        if errors:
+            raise ValidationError(errors)
+
         if (
             self.materials
             and self.material_codes
@@ -299,3 +378,42 @@ class ResultMapping(models.Model):
     result_text = models.TextField()
 
     result_option = models.ForeignKey("sure.TestResultOption", on_delete=models.CASCADE)
+    result_option_id: int
+
+
+def mapping_import_path(instance, filename: str) -> str:
+    from sure.models import _unique_key
+
+    return _unique_key(f"lab_mapping_imports/{instance.laboratory_id}", filename)
+
+
+class MappingImport(models.Model):
+    """An applied import of a laboratory's test mapping, kept as an audit trail.
+
+    The uploaded file is stored as it was, together with who imported it and
+    the changes it made, so a mapping can always be traced back to its source.
+    Profile changes also appear in the profile history with this import as
+    the reason; value mappings have no history of their own.
+    """
+
+    laboratory = models.ForeignKey(
+        Laboratory, on_delete=models.PROTECT, related_name="mapping_imports"
+    )
+    file = models.FileField(upload_to=mapping_import_path)
+    filename = models.CharField(max_length=255, help_text="Name of the uploaded file")
+    imported_by = models.ForeignKey(
+        "auth.User",
+        on_delete=models.PROTECT,
+        null=True,
+        related_name="lab_mapping_imports",
+    )
+    imported_at = models.DateTimeField(auto_now_add=True)
+    changes = models.TextField(help_text="Changes the import made, one per line")
+
+    def __str__(self):
+        return f"{self.laboratory} mapping import of {self.imported_at:%d.%m.%Y %H:%M}"
+
+    class Meta:
+        verbose_name = "Mapping Import"
+        verbose_name_plural = "Mapping Imports"
+        ordering = ["-imported_at"]

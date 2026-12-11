@@ -1,6 +1,8 @@
 """Models for tenants (organizations) using the service."""
 
 import datetime
+import hashlib
+import re
 import secrets
 
 import simple_history
@@ -29,6 +31,47 @@ Important: This link is only valid for creating an account. Afterwards, you must
 
 INVITATION_MAIL_SUBJECT = "Your new account on SURE"
 
+#: Everything an invitation mail may contain. The template is edited by tenant
+#: admins, so it is filled in by plain substitution: rendering it as a Django
+#: template would let it read anything reachable from the tenant or the user.
+INVITATION_MAIL_PLACEHOLDERS = (
+    "first_name",
+    "tenant.name",
+    "user.get_full_name",
+    "activation_link",
+)
+_PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
+
+
+def validate_invitation_mail_template(value: str) -> None:
+    if "{%" in value:
+        raise ValidationError(_("Template tags ({% ... %}) are not supported."))
+    unknown = sorted(
+        {
+            name.strip()
+            for name in _PLACEHOLDER.findall(value)
+            if name.strip() not in INVITATION_MAIL_PLACEHOLDERS
+        }
+    )
+    if unknown:
+        raise ValidationError(
+            _("Unknown placeholder: %(unknown)s. Available are: %(available)s."),
+            params={
+                "unknown": ", ".join(unknown),
+                "available": ", ".join(INVITATION_MAIL_PLACEHOLDERS),
+            },
+        )
+
+
+def render_invitation_mail(template: str, values: dict[str, str]) -> str:
+    """Fills the placeholders of an invitation mail; anything else stays as written."""
+
+    def replace(match: re.Match) -> str:
+        name = match.group(1).strip()
+        return str(values[name]) if name in values else match.group(0)
+
+    return _PLACEHOLDER.sub(replace, template)
+
 
 class Tenant(models.Model):
     """A tenant (organization) using the service."""
@@ -50,7 +93,11 @@ class Tenant(models.Model):
 
     invitation_mail_template = models.TextField(
         default=INVITIATION_MAIL_TEMPLATE,
-        help_text=_("Template for invitation emails sent to new users."),
+        validators=[validate_invitation_mail_template],
+        help_text=_(
+            "Template for invitation emails sent to new users. Available placeholders: "
+            "{{ first_name }}, {{ tenant.name }}, {{ user.get_full_name }}, {{ activation_link }}."
+        ),
     )
     invitation_mail_subject = models.CharField(
         max_length=255,
@@ -130,6 +177,7 @@ class Location(models.Model):
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="locations"
     )
+    tenant_id: int
     name = models.CharField(max_length=255)
 
     address = models.TextField(blank=True, null=True)
@@ -152,11 +200,30 @@ class Location(models.Model):
         ),
     )
 
+    done_instructions = models.TextField(
+        blank=True,
+        null=True,
+        verbose_name=_("Instructions on final page"),
+        help_text=_(
+            "Optional instructions shown to clients on the final page after the questionnaire "
+            "(Markdown allowed; optional per language)."
+        ),
+    )
+
     phone_number = models.CharField(
         max_length=20,
         blank=True,
         null=True,
         help_text=_("Phone number displayed to clients for this location."),
+    )
+
+    hospital_mode = models.BooleanField(
+        default=False,
+        verbose_name=_("Hospital mode"),
+        help_text=_(
+            "Disable client communication (SMS, reminders, result delivery) for this location. "
+            "Cases are closed directly once results are recorded."
+        ),
     )
 
     excluded_questions = models.ManyToManyField(
@@ -179,6 +246,28 @@ class Location(models.Model):
         limit_choices_to={"extra_for_centers": True},
     )
 
+    excluded_consultant_questions = models.ManyToManyField(
+        "sure.ConsultantQuestion",
+        blank=True,
+        related_name="excluded_in_centers",
+        verbose_name=_("Not visible consultant questions at this center."),
+        help_text=_(
+            "The selected consultant questions will not be asked for cases at this center."
+        ),
+        limit_choices_to={"optional_for_centers": True},
+    )
+
+    included_consultant_questions = models.ManyToManyField(
+        "sure.ConsultantQuestion",
+        blank=True,
+        related_name="included_in_centers",
+        verbose_name=_("Visible consultant questions at this center."),
+        help_text=_(
+            "These consultant questions will be asked for cases at this center."
+        ),
+        limit_choices_to={"extra_for_centers": True},
+    )
+
     def get_next_opening(
         self, from_datetime: datetime.datetime
     ) -> datetime.datetime | None:
@@ -188,14 +277,14 @@ class Location(models.Model):
             day = (weekday + i) % 7
             hours = self.opening_hours.get(WEEKDAYS[day], [])
             for start_str, end_str in hours:
-                start_time = datetime.datetime.strptime(start_str, "%H:%M").time()
+                start_time = datetime.time.fromisoformat(start_str)
                 opening_datetime = make_aware(
                     datetime.datetime.combine(
                         from_datetime.date() + datetime.timedelta(days=i),
                         start_time,
                     )
                 )
-                closing_time = datetime.datetime.strptime(end_str, "%H:%M").time()
+                closing_time = datetime.time.fromisoformat(end_str)
                 closing_datetime = make_aware(
                     datetime.datetime.combine(
                         from_datetime.date() + datetime.timedelta(days=i),
@@ -203,10 +292,7 @@ class Location(models.Model):
                     )
                 )
 
-                if (
-                    opening_datetime <= from_datetime
-                    and from_datetime < closing_datetime
-                ):
+                if opening_datetime <= from_datetime < closing_datetime:
                     return opening_datetime
 
                 if opening_datetime > from_datetime:
@@ -391,6 +477,12 @@ def generate_token():
     return secrets.token_hex(25)
 
 
+def hash_api_token(token: str) -> str:
+    """Tokens are long and random, so a fast hash is enough: there is nothing
+    to brute-force, and a password hasher would slow down every API request."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 class APIToken(models.Model):
     """API Token for a tenant."""
 
@@ -398,7 +490,13 @@ class APIToken(models.Model):
         Tenant, on_delete=models.CASCADE, related_name="api_tokens"
     )
     name = models.CharField(max_length=30, default=generate_name)
-    token = models.CharField(max_length=80, default=generate_token)
+    # Only the hash is stored. The token itself is shown once, on creation.
+    token_hash = models.CharField(max_length=64, editable=False)
+    token_hint = models.CharField(
+        max_length=4,
+        editable=False,
+        help_text=_("Last characters of the token, to tell tokens apart"),
+    )
 
     owner = models.ForeignKey(
         "auth.User", on_delete=models.CASCADE, related_name="owned_api_tokens"
@@ -406,6 +504,19 @@ class APIToken(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     revoked = models.BooleanField(default=False)
+
+    #: Set on the instance that created the token, never loaded from the database.
+    raw_token: str | None = None
+
+    def save(self, *args, **kwargs) -> None:
+        if not self.token_hash:
+            self.raw_token = generate_token()
+            self.token_hash = hash_api_token(self.raw_token)
+            self.token_hint = self.raw_token[-4:]
+        super().save(*args, **kwargs)
+
+    def matches(self, token: str) -> bool:
+        return secrets.compare_digest(self.token_hash, hash_api_token(token))
 
     def __str__(self) -> str:
         return f"API Token '{self.name}' for {self.tenant.name}"

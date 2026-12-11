@@ -1,10 +1,11 @@
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Column, Div, Layout, Row
 from django import forms
+from django.conf import settings
 from unfold import widgets
 from unfold.layout import Submit
 
-from sure.models import Questionnaire, VisitStatus, TestKind
+from sure.models import Questionnaire, ReportFormFile, TestKind, Visit, VisitStatus
 from tenants.models import Location, Tag
 
 
@@ -55,7 +56,7 @@ class CohortFilterForm(forms.Form):
         if self.request.user.is_superuser:
             self.fields["tag"].queryset = Tag.objects.all()  # type: ignore
         else:
-            tenant = getattr(self.request.user, "consultant").tenant
+            tenant = self.request.user.consultant.tenant
             self.fields["tag"].queryset = Tag.objects.filter(  # type: ignore
                 available_in__tenant=tenant
             )
@@ -109,12 +110,19 @@ class GenerateCaseBatchForm(forms.Form):
         label="Questionnaire",
         widget=widgets.UnfoldAdminSelect2Widget(),
     )
-    tag = forms.CharField(
-        max_length=50,
-        required=True,
-        label="Tag",
-        help_text="Tag to apply to all generated cases in this batch.",
-        widget=widgets.UnfoldAdminTextInputWidget(),
+    language = forms.ChoiceField(
+        choices=settings.LANGUAGES,
+        initial="en",
+        label="Language",
+        help_text="Preferred language of the clients, applied to all cases in this batch.",
+        widget=widgets.UnfoldAdminSelectWidget(),
+    )
+    tags = forms.ModelMultipleChoiceField(
+        queryset=Tag.objects.none(),
+        label="Tags",
+        help_text="At least one tag to apply to all generated cases in this batch. "
+        "Only tags available at the selected location can be used.",
+        widget=widgets.UnfoldAdminSelect2MultipleWidget({"class": "w-full"}),
     )
     quantity = forms.IntegerField(
         min_value=1,
@@ -141,15 +149,19 @@ class GenerateCaseBatchForm(forms.Form):
         super().__init__(*args, **kwargs)
 
         if self.request.user.is_superuser:
-            self.fields["location"].queryset = Location.objects.all()  # ty:ignore[unresolved-attribute]
-            self.fields["questionnaire"].queryset = Questionnaire.objects.all()  # ty:ignore[unresolved-attribute]
+            self.fields["location"].queryset = Location.objects.all()  # ty:ignore[missing-attribute]
+            self.fields["questionnaire"].queryset = Questionnaire.objects.all()  # ty:ignore[missing-attribute]
+            self.fields["tags"].queryset = Tag.objects.all()  # ty:ignore[missing-attribute]
         else:
             tenants = self.request.user.tenants.all()
-            self.fields["location"].queryset = Location.objects.filter(  # ty:ignore[unresolved-attribute]
+            self.fields["location"].queryset = Location.objects.filter(  # ty:ignore[missing-attribute]
                 tenant__in=tenants
             )
-            self.fields["questionnaire"].queryset = Questionnaire.objects.filter(  # ty:ignore[unresolved-attribute]
+            self.fields["questionnaire"].queryset = Questionnaire.objects.filter(  # ty:ignore[missing-attribute]
                 locations__tenant__in=tenants
+            ).distinct()
+            self.fields["tags"].queryset = Tag.objects.filter(  # ty:ignore[missing-attribute]
+                available_in__tenant__in=tenants
             ).distinct()
 
         self.helper = FormHelper()
@@ -161,11 +173,12 @@ class GenerateCaseBatchForm(forms.Form):
                 Column(
                     "location",
                     "questionnaire",
+                    "language",
                     css_class="w-1/2",
                 ),
                 Column(
-                    "tag",
                     "quantity",
+                    "tags",
                     css_class="w-1/2",
                 ),
             ),
@@ -188,9 +201,73 @@ class GenerateCaseBatchForm(forms.Form):
         if cleaned_data is not None:
             location = cleaned_data.get("location")
             questionnaire = cleaned_data.get("questionnaire")
-            if location and questionnaire:
-                if not questionnaire.locations.filter(pk=location.pk).exists():
-                    raise forms.ValidationError(
-                        "The selected questionnaire is not available at the selected location."
+            if (
+                location
+                and questionnaire
+                and not questionnaire.locations.filter(pk=location.pk).exists()
+            ):
+                raise forms.ValidationError(
+                    "The selected questionnaire is not available at the selected location."
+                )
+
+            tags = cleaned_data.get("tags")
+            if location and tags:
+                unavailable = tags.exclude(available_in=location)
+                if unavailable.exists():
+                    self.add_error(
+                        "tags",
+                        "Not available at the selected location: "
+                        + ", ".join(tag.name for tag in unavailable),
                     )
         return cleaned_data
+
+
+class ReportTestFillForm(forms.Form):
+    case_id = forms.CharField(
+        label="Case ID",
+        help_text="The form is filled with the data of this case, e.g. SUF-abc1234. "
+        "Result fields stay empty if none of its latest results is linked to the form.",
+        widget=widgets.UnfoldAdminTextInputWidget(),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.helper = FormHelper()
+        self.helper.form_method = "post"
+        self.helper.layout = Layout(
+            "case_id",
+            Div(Submit("submit", "Download filled PDF"), css_class="mt-4"),
+        )
+
+    def clean_case_id(self) -> Visit:
+        # sure.cases imports this module and client_service imports sure.cases.
+        from sure.client_service import strip_id
+
+        visit = (
+            Visit.objects.select_related("case__location")
+            .filter(case_id=strip_id(self.cleaned_data["case_id"]))
+            .first()
+        )
+        if visit is None:
+            raise forms.ValidationError("There is no case with this ID.")
+        return visit
+
+
+class ReportCopyMappingForm(forms.Form):
+    source = forms.ModelChoiceField(
+        queryset=ReportFormFile.objects.none(),
+        label="Copy from",
+        widget=widgets.UnfoldAdminSelect2Widget(),
+    )
+
+    def __init__(self, *args, target: ReportFormFile, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["source"].queryset = ReportFormFile.objects.exclude(  # ty:ignore[missing-attribute]
+            pk=target.pk
+        ).select_related("form")
+        self.helper = FormHelper()
+        self.helper.form_method = "post"
+        self.helper.layout = Layout(
+            "source",
+            Div(Submit("submit", "Copy mapping"), css_class="mt-4"),
+        )

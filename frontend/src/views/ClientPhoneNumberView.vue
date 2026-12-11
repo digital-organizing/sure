@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ClientNavigationTop from '@/components/ClientNavigationTop.vue'
+import PrivacyPanel from '@/components/PrivacyPanel.vue'
 import IconPhone from '@/components/icons/IconPhone.vue'
 import IconRightArrow from '@/components/icons/IconRightArrow.vue'
 import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
@@ -9,6 +10,7 @@ import {
   sureApiResetCaseConnection,
   sureApiSendToken,
   sureApiSetCaseKey,
+  tenantsApiGetLocationById,
   type VisitLightSchema,
 } from '@/client'
 import { useRouter, onBeforeRouteLeave } from 'vue-router'
@@ -84,6 +86,15 @@ const _resolver = ({ values }: { values: Record<string, unknown> }) => {
 }
 
 onMounted(() => {
+  tenantsApiGetLocationById({ path: { case_id: props.caseId } }).then((response) => {
+    if (response.data?.hospital_mode) {
+      router.replace({
+        name: 'client-done',
+        params: { caseId: props.caseId },
+      })
+    }
+  })
+
   const savedId = localStorage.getItem('clientFormCaseId')
   if (savedId !== props.caseId) {
     localStorage.setItem('clientFormCaseId', props.caseId)
@@ -134,20 +145,25 @@ async function startVerification() {
   const response = await sureApiSendToken({
     body: { phone_number: phonenumber.value },
     path: { pk: props.caseId },
-  }).catch(() => {
+    query: { lang: language.value },
+  }).catch(() => null)
+  if (!response) {
     error.value = translate('client-phone-error-network')
-    return { error: { message: '' } }
-  })
-  if (response.error) {
-    error.value = translate('client-phone-error-invalid')
     return
   }
-  if (response.response.status !== 200) {
-    error.value = translate('client-phone-error-invalid')
+  if (response.error || response.response?.status !== 200) {
+    // 400 carries a message explaining why no code was sent (e.g. a code was
+    // sent recently); everything else means the number was rejected.
+    const message =
+      response.response?.status === 400
+        ? ensureString((response.error as { message?: string | string[] } | undefined)?.message)
+        : ''
+    error.value = message || translate('client-phone-error-invalid')
     return
   }
   phonenumberSent.value = ensureString(response.data?.message)
-  start(90)
+  // The backend rejects a new code for this long, so block the button as long.
+  start(response.data?.resend_after_seconds ?? 0)
   showVerify.value = true
 }
 
@@ -242,7 +258,6 @@ watch(selectedConsentOption, () => {
 
 <template>
   <div class="client-form-view">
-    {{ error }}
     <div class="client-section-element" id="navi-top">
       <ClientNavigationTop
         :section-title="t('client-phone-section-title').value"
@@ -255,16 +270,7 @@ watch(selectedConsentOption, () => {
         <p v-html="r('client-phone-lead-text')"></p>
       </div>
 
-      <Panel :toggleable="true" :collapsed="true" class="privacy-panel">
-        <template #header>
-          <h4>{{ t('privacy-header') }}</h4>
-        </template>
-        <div class="client-phone-body">
-          <p v-html="r('client-phone-privacy')" class="health-info-text"></p>
-          <br />
-          <p v-html="r('client-phone-improving-health')" class="health-info-text"></p>
-        </div>
-      </Panel>
+      <PrivacyPanel />
 
       <div class="client-phone-body">
         <p v-html="r('client-phone-identification-question')"></p>
@@ -612,20 +618,6 @@ p {
   min-width: 220px;
 }
 
-.health-info-text:first-of-type {
-  margin-top: 1rem;
-}
-
-.health-info-text:last-of-type {
-  margin-bottom: 1rem;
-}
-
-.health-info-text {
-  font-size: 1rem;
-  line-height: 1.2;
-  color: var(--color-ahs-gray-700);
-}
-
 .client-section-element:last-child {
   margin-bottom: 4rem;
 }
@@ -635,10 +627,6 @@ p {
 
 .msg {
   margin-top: 1rem;
-  margin-bottom: 1rem;
-}
-.privacy-panel {
-  width: 100%;
   margin-bottom: 1rem;
 }
 .actions {

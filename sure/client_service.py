@@ -1,15 +1,17 @@
 """Functions for creating and managing clients and their cases."""
 
 import logging
-from typing import Iterable
+from collections.abc import Iterable
 
 import phonenumbers
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 import tenants.models
+from sms.models import SMSCategory
 from sms.service import send_sms
 from sure.cases import annotate_last_modified
 from sure.schema import AnswerSchema
@@ -127,7 +129,7 @@ def generate_token(phone_number: str, case: Case) -> tuple[Contact, str]:
 
 def send_case_link(case: Case, phone_number: str):
     """Send a link to access the case to the given phone number."""
-    contact, token = Contact.objects.get_or_create(
+    contact, _token = Contact.objects.get_or_create(
         phone_number=canonicalize_phone_number(phone_number),
         active=True,
     )
@@ -138,10 +140,17 @@ def send_case_link(case: Case, phone_number: str):
         link=link, case_id=case.human_id
     )
 
-    send_sms(contact.phone_number, msg, case.location.tenant)
+    send_sms(contact.phone_number, msg, case.location, SMSCategory.CASE_LINK)
 
 
 def send_results_link(case: Case):
+    if case.location.hospital_mode:
+        logger.info(
+            "Skipping results link SMS for case %s (hospital mode location %s)",
+            case.human_id,
+            case.location_id,
+        )
+        return
     connection = Connection.objects.filter(case=case).first()
     if not connection:
         return
@@ -152,11 +161,13 @@ def send_results_link(case: Case):
         link=link, case_id=case.human_id
     )
 
-    send_sms(contact.phone_number, msg, case.location.tenant)
+    send_sms(contact.phone_number, msg, case.location, SMSCategory.RESULTS_LINK)
 
 
 def send_token(phone_number: str, case: Case):
     """Send a verification token to the given phone number"""
+    if case.location.hospital_mode:
+        raise ValueError(translate("case-cannot-be-connected"))
 
     contact, _ = Contact.objects.get_or_create(
         phone_number=canonicalize_phone_number(phone_number),
@@ -169,7 +180,7 @@ def send_token(phone_number: str, case: Case):
     msg_template = translate("verification-code-message")
     msg = msg_template.format(site_url=settings.SITE_URL, token=token)
 
-    send_sms(contact.phone_number, msg, case.location.tenant)
+    send_sms(contact.phone_number, msg, case.location, SMSCategory.VERIFICATION_CODE)
 
 
 def verify_token(token: str, phone_number: str, case: Case) -> Contact | None:
@@ -194,15 +205,17 @@ def verify_token(token: str, phone_number: str, case: Case) -> Contact | None:
 
 def can_connect_case(case: Case) -> bool:
     """Check if a case can be connected to a client."""
-    if Connection.objects.filter(case=case).exists():
+    if case.location.hospital_mode:
         return False
+    return not Connection.objects.filter(case=case).exists()
 
-    return True
 
-
-@transaction.atomic
 def connect_case(case: Case, phone_number: str, token: str, consent: str) -> Connection:
-    """Connect a case to a client identified by the given phone number and token."""
+    """Connect a case to a client identified by the given phone number and token.
+
+    The token is checked in its own transaction: a failed attempt has to stay
+    counted even though the connection is refused.
+    """
 
     if not can_connect_case(case):
         raise ValueError("Case cannot be connected")
@@ -214,10 +227,11 @@ def connect_case(case: Case, phone_number: str, token: str, consent: str) -> Con
     if not contact:
         raise ValueError("Invalid token or phone number")
 
-    client, _ = Client.objects.get_or_create(contact=contact)
-    connection, _ = Connection.objects.get_or_create(client=client, case=case)
-    connection.consent = consent
-    connection.save()
+    with transaction.atomic():
+        client, _ = Client.objects.get_or_create(contact=contact)
+        connection, _ = Connection.objects.get_or_create(client=client, case=case)
+        connection.consent = consent
+        connection.save()
     return connection
 
 
@@ -239,14 +253,36 @@ def get_client_by_id(client_id: str, case_id: str):
     return connection.client
 
 
+# The consultant may get ahead of the client, so the client steps stay open
+# until the tests are recorded.
+CLIENT_OPEN_STATUSES = (
+    VisitStatus.CREATED,
+    VisitStatus.CLIENT_SUBMITTED,
+    VisitStatus.CONSULTANT_SUBMITTED,
+    VisitStatus.TESTS_RECORDED,
+)
+
+
+def client_can_submit(visit: Visit) -> bool:
+    """Check if the client may still submit the questionnaire, which works once."""
+    return visit.client_submitted_at is None and visit.status in CLIENT_OPEN_STATUSES
+
+
+def client_can_set_key(visit: Visit) -> bool:
+    """Check if the client may set the key, which follows the questionnaire."""
+    if visit.case.location.hospital_mode:
+        return False
+    return (
+        visit.client_submitted_at is not None and visit.status in CLIENT_OPEN_STATUSES
+    )
+
+
 def record_client_answers(
     visit: Visit, answers: list[AnswerSchema], user: User | None = None
 ):
     """Record answers for a visit."""
-    if user is None and visit.status != VisitStatus.CREATED:
-        raise ValueError(
-            "Cannot record answers for a visit that is not in the CREATED status"
-        )
+    if user is None and not client_can_submit(visit):
+        raise ValueError("The client can no longer record answers for this visit")
 
     current_answers = (
         visit.client_answers.all()
@@ -280,8 +316,12 @@ def record_client_answers(
 
     with transaction.atomic():
         ClientAnswer.objects.bulk_create(created_answers)
-        visit.status = VisitStatus.CLIENT_SUBMITTED
-        visit.save(update_fields=["status"])
+        # A client submitting after the consultant must not move the visit back.
+        if user is not None or visit.status == VisitStatus.CREATED:
+            visit.status = VisitStatus.CLIENT_SUBMITTED
+        if visit.client_submitted_at is None:
+            visit.client_submitted_at = timezone.now()
+        visit.save(update_fields=["status", "client_submitted_at"])
 
 
 def _compare_lists(list1: list, list2: list) -> bool:

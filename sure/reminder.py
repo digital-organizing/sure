@@ -4,13 +4,14 @@ from datetime import datetime, timedelta
 from django.utils import timezone
 from django.utils.translation import activate
 
+from sms.models import SMSCategory
 from sms.service import send_sms
 from sure.models import Visit
 from texts.translate import translate
 
 logger = logging.getLogger(__name__)
 
-REMINDER_QUESTION_LABEL = "REMINDER"
+REMINDER_QUESTION_LABEL = "CONSULTANT_reminder"
 
 
 def parse_duration_string(duration_str: str) -> timedelta:
@@ -48,7 +49,7 @@ def get_reminder_date(visit: Visit) -> datetime | None:
         return None
 
     choice = reminder_answer.choices[0]
-    option = reminder_answer.question.options.filter(code=choice).first()
+    option = reminder_answer.question.options.filter(code=choice).first()  # ty: ignore[missing-attribute]
 
     if not option:
         return None
@@ -65,6 +66,13 @@ def get_reminder_date(visit: Visit) -> datetime | None:
 
 
 def send_reminder(visit: Visit):
+    if visit.case.location.hospital_mode:
+        logger.info(
+            "Skipping reminder for visit %s (hospital mode location %s)",
+            visit.pk,
+            visit.case.location_id,
+        )
+        return
     activate(visit.case.language)
     base_text = translate("reminder-notification")
     location_text = visit.case.location.reminder_text
@@ -73,7 +81,7 @@ def send_reminder(visit: Visit):
 
     message = f"{base_text}\n{location_text}" if location_text else base_text
 
-    send_sms(phone_number, message, visit.case.location.tenant)
+    send_sms(phone_number, message, visit.case.location, SMSCategory.REMINDER)
 
 
 def find_visits_for_reminders():
@@ -83,6 +91,7 @@ def find_visits_for_reminders():
         no_reminder=False,
         reminder_sent_at__isnull=True,
         case__connection__isnull=False,
+        case__location__hospital_mode=False,
     )
 
 

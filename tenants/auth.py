@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any
 
 from ninja.security.apikey import APIKeyHeader
 
@@ -8,16 +8,16 @@ from .models import APIToken
 class TenantTokenAuth(APIKeyHeader):
     param_name = "X-Tenant-Token"
 
-    def authenticate(self, request, key: Optional[str]) -> Optional[Any]:
+    def authenticate(self, request, key: str | None) -> Any | None:
         name, token = key.split(":", 1) if key and ":" in key else (None, None)
         if not name or not token:
             return None
 
-        token = token = APIToken.objects.filter(name=name, token=token).first()
-
-        if token and not token.revoked:
-            request.user = token.owner
-            return token.tenant
+        for api_token in APIToken.objects.filter(name=name, revoked=False):
+            if api_token.matches(token):
+                request.user = api_token.owner
+                return api_token.tenant
+        return None
 
 
 auth_tenant_api_token = TenantTokenAuth()

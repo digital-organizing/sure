@@ -1,12 +1,14 @@
 import logging
 
 import phonenumbers
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F, Func
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.text import slugify
 from django.utils.translation import get_language
 from django.views.decorators.csrf import csrf_exempt
 from ninja import File, Form, Router
@@ -22,9 +24,10 @@ from sure.cases import (
     get_test_results,
     prefetch_questionnaire,
 )
-from sure.client_service import can_connect_case
-from sure.client_service import connect_case as connect_case_service
 from sure.client_service import (
+    can_connect_case,
+    client_can_set_key,
+    client_can_submit,
     create_case,
     create_visit,
     generate_token,
@@ -37,9 +40,11 @@ from sure.client_service import (
     record_consultant_answers,
     send_case_link,
     send_results_link,
+    strip_id,
+    verify_access_to_location,
 )
+from sure.client_service import connect_case as connect_case_service
 from sure.client_service import send_token as send_token_service
-from sure.client_service import strip_id, verify_access_to_location
 from sure.lang import inject_language
 from sure.models import (
     Case,
@@ -56,7 +61,9 @@ from sure.models import (
     VisitLog,
     VisitStatus,
 )
+from sure.report_forms import available_report_forms, fill_report
 from sure.schema import (
+    AvailableReportFormSchema,
     CaseFilters,
     CaseHistory,
     CaseListingSchema,
@@ -77,6 +84,7 @@ from sure.schema import (
     QuestionnaireSchema,
     RelatedCaseSchema,
     ResultInformationSchema,
+    SendTokenResponse,
     StatusSchema,
     SubmitCaseResponse,
     SubmitCaseSchema,
@@ -85,8 +93,9 @@ from sure.schema import (
     TestCategorySchema,
     TestResultOptionSchema,
     TestSchema,
+    VisitDetailSchema,
 )
-from tenants.models import Consultant
+from tenants.models import Consultant, Location
 from texts.translate import translate
 
 logger = logging.getLogger(__name__)
@@ -121,15 +130,17 @@ def get_case_questionnaire(request, pk: str):  # pylint: disable=unused-argument
             pk=visit.questionnaire.pk
         )
 
-    # Handle unauthenticated users, case submitted but key not set
-    if visit.status == VisitStatus.CLIENT_SUBMITTED and visit.case.key == "":
+    # Handle unauthenticated users, case submitted but key not set (or hospital mode)
+    if (client_can_set_key(visit) and visit.case.key == "") or (
+        visit.case.location.hospital_mode and visit.client_submitted_at is not None
+    ):
         return 302, {
             "success": False,
             "message": "Questionnaire already submitted, key not set",
         }
 
     # Case is already submitted, deny access
-    if visit.status != VisitStatus.CREATED:
+    if not client_can_submit(visit):
         return 403, {
             "success": False,
             "message": "Access denied to the case questionnaire",
@@ -145,8 +156,11 @@ def get_case_questionnaire(request, pk: str):  # pylint: disable=unused-argument
 
 
 @router.post(
-    "/case/{pk}/send-token/", auth=None, response={200: StatusSchema, 400: StatusSchema}
+    "/case/{pk}/send-token/",
+    auth=None,
+    response={200: SendTokenResponse, 400: StatusSchema},
 )
+@inject_language
 def send_token(request: HttpRequest, pk: str, phone_number: PhoneNumberSchema):
     """Send a token to the given phone number for accessing the case."""
     visit = get_case_unverified(pk)
@@ -155,14 +169,20 @@ def send_token(request: HttpRequest, pk: str, phone_number: PhoneNumberSchema):
     request.session["phone_number"] = phone_number.phone_number
 
     if not can_connect_case(visit.case):
-        return 400, StatusSchema(success=False, message="Case cannot be connected")
+        return 400, StatusSchema(
+            success=False, message=translate("case-cannot-be-connected")
+        )
 
     try:
         send_token_service(phone_number.phone_number, visit.case)
     except (ValueError, phonenumbers.NumberParseException) as e:
         return 400, StatusSchema(success=False, message=str(e))
 
-    return StatusSchema(success=True, message=phone_number.phone_number)
+    return SendTokenResponse(
+        success=True,
+        message=phone_number.phone_number,
+        resend_after_seconds=settings.TOKEN_RESEND_INTERVAL_MINUTES * 60,
+    )
 
 
 @router.post(
@@ -217,6 +237,9 @@ def connect_case(request: HttpRequest, pk: str, data: ConnectSchema):
 @inject_language
 def reset_case_connection(request, pk: str):
     visit = get_case_unverified(pk)
+
+    if visit.case.location.hospital_mode:
+        raise HttpError(400, translate("case-cannot-be-connected"))
 
     if can_connect_case(visit.case):
         raise HttpError(400, translate("case-not-connected"))
@@ -294,12 +317,18 @@ def get_phone_number(request, pk: str):
         )
 
 
-@router.get("/case/{pk}/visit/", response=CaseListingSchema)
+@router.get("/case/{pk}/visit/", response=VisitDetailSchema)
 @inject_language
 def get_visit(request, pk: str):
     """Get the client answers for a case."""
 
     visit = get_case(request, pk)
+    # Consultants may view cases of other tenants through a connected client,
+    # the frontend warns them before they change anything there.
+    consultant = getattr(request.user, "consultant", None)
+    visit.other_tenant = (
+        consultant is not None and visit.case.location.tenant_id != consultant.tenant_id
+    )
     return visit
 
 
@@ -348,7 +377,12 @@ def get_visit_history(request, pk: str, offset: int = 0, limit: int = 100):
         .order_by("-created_at")
         .select_related("question")
     )
-    tests = visit.tests.all().order_by("-created_at").select_related("test_kind")
+    # The history is an audit trail, so deleted tests stay visible here.
+    tests = (
+        Test.all_objects.filter(visit=visit)
+        .order_by("-created_at")
+        .select_related("test_kind")
+    )
 
     results = (
         TestResult.objects.filter(test__visit=visit)
@@ -373,9 +407,10 @@ def submit_case(request, pk: str, answers: SubmitCaseSchema):
     pk = strip_id(pk)
 
     visit = get_object_or_404(Visit, case_id=pk)
-    if request.user.is_authenticated:
-        if not verify_access_to_location(visit.case.location, request.user):
-            raise PermissionError(translate("no-access-location"))
+    if request.user.is_authenticated and not verify_access_to_location(
+        visit.case.location, request.user
+    ):
+        raise PermissionError(translate("no-access-location"))
 
     try:
         record_client_answers(
@@ -384,7 +419,7 @@ def submit_case(request, pk: str, answers: SubmitCaseSchema):
             request.user if request.user.is_authenticated else None,
         )
     except ValueError as e:
-        raise HttpError(400, str(e)) from e
+        raise HttpError(400, translate("client-submit-not-allowed")) from e
 
     return {"success": True}
 
@@ -404,11 +439,18 @@ def update_case_tests(request, pk: str, data: SubmitTestsSchema):
     visit = get_case(request, pk)
     warnings = []
 
-    test_pks = data.test_kind_ids
+    test_pks = set(data.test_kind_ids)
 
     existing = set(visit.tests.values_list("test_kind_id", flat=True))
-    new = set(test_pks) - existing
-    removed = existing - set(test_pks)
+    # Deleted tests keep occupying their (visit, test_kind) slot, so re-selecting
+    # one has to restore it instead of creating a duplicate.
+    deleted = dict(
+        Test.all_objects.deleted().filter(visit=visit).values_list("test_kind_id", "pk")
+    )
+
+    new = test_pks - existing - set(deleted)
+    restored = test_pks & set(deleted)
+    removed = existing - test_pks
 
     tests = [
         Test(visit=visit, test_kind_id=test_kind_id, user=request.user)
@@ -416,21 +458,24 @@ def update_case_tests(request, pk: str, data: SubmitTestsSchema):
     ]
     Test.objects.bulk_create(tests)
 
-    to_remove = (
-        Test.objects.filter(visit=visit, test_kind_id__in=removed).exclude(
-            results__isnull=False
-        )
-        if removed
-        else Test.objects.none()
-    )
-
-    if to_remove.exists():
-        names = list(to_remove.values_list("test_kind__name", flat=True))
-        to_remove.delete()
+    if restored:
+        to_restore = Test.all_objects.filter(pk__in=[deleted[pk] for pk in restored])
+        names = list(to_restore.values_list("test_kind__name", flat=True))
+        to_restore.update(deleted_at=None, deleted_by=None)
         visit.logs.create(
-            action=f"Removed tests: {', '.join(map(str, names))}",
+            action=f"Restored tests: {', '.join(map(str, names))}",
             user=request.user,
         )
+
+    if removed:
+        to_remove = Test.objects.filter(visit=visit, test_kind_id__in=removed)
+        names = list(to_remove.values_list("test_kind__name", flat=True))
+        if names:
+            to_remove.update(deleted_at=timezone.now(), deleted_by=request.user)
+            visit.logs.create(
+                action=f"Marked tests as deleted: {', '.join(map(str, names))}",
+                user=request.user,
+            )
 
     free_form_tests = data.free_form_tests
     for test_name in free_form_tests:
@@ -483,7 +528,14 @@ def update_case_status(request, pk: str, status: str):
     if status not in dict(VisitStatus.choices):
         raise ValueError(f"Invalid status: {status}")
 
-    if status == VisitStatus.RESULTS_SENT.value:
+    if status == VisitStatus.RESULTS_SENT.value or (
+        visit.case.location.hospital_mode
+        and status
+        in {
+            VisitStatus.RESULTS_SEEN.value,
+            VisitStatus.RESULTS_MISSED.value,
+        }
+    ):
         raise ValueError(translate("cannot-set-results-sent"))
 
     with transaction.atomic():
@@ -507,6 +559,35 @@ def update_case_internal_id(request, pk: str, internal_id: Form[str]):
         action=f"Internal ID updated from  {old_id} to {internal_id}",
         user=request.user,
     )
+    return {"success": True}
+
+
+@router.post("/case/{pk}/location/", response=StatusSchema)
+@inject_language
+def update_case_location(request, pk: str, location_id: Form[int]):
+    """Move a case to another location of its tenant the user has access to."""
+    visit = get_case(request, pk)
+    old_location = visit.case.location
+    location = get_object_or_404(Location, pk=location_id)
+
+    # Cases never change tenant, not even for superusers.
+    if location.tenant_id != old_location.tenant_id or not verify_access_to_location(
+        location, request.user
+    ):
+        raise PermissionError(translate("no-access-location"))
+
+    if location.pk == old_location.pk:
+        return {"success": True}
+
+    with transaction.atomic():
+        visit.case.location = location
+        visit.case.save(update_fields=["location"])
+        visit.logs.create(
+            action=f"Location changed from {old_location.name} to {location.name}"[
+                :255
+            ],
+            user=request.user,
+        )
     return {"success": True}
 
 
@@ -566,7 +647,11 @@ def update_case_test_results(request, pk: str, test_results: SubmitTestResultsSc
         test.save(update_fields=["result", "result_recorded_at"])
 
     with transaction.atomic():
-        visit.status = VisitStatus.RESULTS_RECORDED
+        visit.status = (
+            VisitStatus.CLOSED
+            if visit.case.location.hospital_mode
+            else VisitStatus.RESULTS_RECORDED
+        )
         visit.save(update_fields=["status"])
     return {"success": True, "warnings": warnings}
 
@@ -583,7 +668,7 @@ def upload_document(request, pk: str, file: File[UploadedFile], name: Form[str])
         document=file,
         name=name,
         user=request.user,
-        hidden=False,
+        hidden=visit.case.location.hospital_mode,
     )
     try:
         document.full_clean()
@@ -604,6 +689,8 @@ def list_documents(request, pk: str, key: Form[str] = "", as_staff=False):
     visit = get_case(request, pk) if authenticted else get_case_unverified(pk, key)
     as_client = not authenticted or not as_staff
     if as_client:
+        if visit.case.location.hospital_mode:
+            return []
         return visit.documents.filter(hidden=False)
     return visit.documents.all()
 
@@ -612,6 +699,8 @@ def list_documents(request, pk: str, key: Form[str] = "", as_staff=False):
 def set_document_hidden(request, pk: str, doc_pk: int, hidden: Form[bool]):
     """Set document hidden status for a case."""
     visit = get_case(request, pk)
+    if visit.case.location.hospital_mode and not hidden:
+        raise HttpError(400, translate("hospital-mode-internal-only"))
     document = get_object_or_404(visit.documents, pk=doc_pk)
     document.hidden = hidden
     document.save(update_fields=["hidden"])
@@ -627,9 +716,9 @@ def get_document_link(request, pk: str, doc_pk: int, key: Form[str] = ""):
     authenticted = auth_2fa_or_trusted(request)
     visit = get_case(request, pk) if authenticted else get_case_unverified(pk, key)
     document = get_object_or_404(visit.documents, pk=doc_pk)
-    if not authenticted and document.hidden:
+    if not authenticted and (document.hidden or visit.case.location.hospital_mode):
         raise HttpError(403, "Access denied to this document")
-    link = document.document.url
+    link = document.download_link()
     return {"link": link}
 
 
@@ -655,7 +744,11 @@ def update_case_tags(request, pk: str, tags: list[str]):
 def add_case_note(request, pk: str, content: Form[str]):
     """Add a note to a case."""
     visit = get_case(request, pk)
-    visit.notes.create(note=content, user=request.user)
+    visit.notes.create(
+        note=content,
+        user=request.user,
+        hidden=visit.case.location.hospital_mode,
+    )
     return {"success": True}
 
 
@@ -669,6 +762,8 @@ def list_case_notes(request, pk: str, key: Form[str] = "", as_staff=False):
     )
     as_client = not auth_2fa_or_trusted(request) or not as_staff
     if as_client:
+        if visit.case.location.hospital_mode:
+            return []
         return visit.notes.filter(hidden=False)
     return visit.notes.all()
 
@@ -678,6 +773,8 @@ def list_case_notes(request, pk: str, key: Form[str] = "", as_staff=False):
 def set_case_note_hidden(request, pk: str, note_pk: int, hidden: Form[bool]):
     """Set note hidden status for a case."""
     visit = get_case(request, pk)
+    if visit.case.location.hospital_mode and not hidden:
+        raise HttpError(400, translate("hospital-mode-internal-only"))
     note = get_object_or_404(visit.notes, pk=note_pk)
     note.hidden = hidden
     note.save(update_fields=["hidden"])
@@ -691,15 +788,14 @@ def set_case_note_hidden(request, pk: str, note_pk: int, hidden: Form[bool]):
 def set_case_key(request, pk: str, key: Form["str"]):
     visit = get_case_unverified(pk)
 
-    if visit.status != VisitStatus.CLIENT_SUBMITTED:
-        raise HttpError(400, "Cannot set key for a case that is not in CREATED status")
+    if not client_can_set_key(visit):
+        return 400, {"success": False, "message": translate("client-key-not-allowed")}
 
     try:
         visit.case.set_key(key)
     except ValueError as e:
         return 400, {"success": False, "message": str(e)}
     except ValidationError as e:
-        print(e.messages)
         return 400, {"success": False, "message": e.messages}
     visit.case.language = get_language()
     visit.case.save(update_fields=["language"])
@@ -855,6 +951,9 @@ def get_case_status(request, pk: str, key: Form[str] = ""):
         else get_case_unverified(pk, key)
     )
 
+    if not auth_2fa_or_trusted(request) and visit.case.location.hospital_mode:
+        raise HttpError(403, translate("results-not-available"))
+
     test_results = get_test_results(visit)
 
     if test_results.filter(
@@ -940,7 +1039,13 @@ def get_result_info(request, pk: str, key: Form[str] = ""):
 def publish_case_results(request, pk: str):
     """Publish case results to the client."""
     visit = get_case(request, pk)
-    if visit.status not in [VisitStatus.RESULTS_RECORDED, VisitStatus.TESTS_RECORDED]:
+    if visit.case.location.hospital_mode:
+        raise HttpError(400, translate("cannot-publish-hospital-mode"))
+    if visit.status not in [
+        VisitStatus.RESULTS_INGESTED,
+        VisitStatus.RESULTS_RECORDED,
+        VisitStatus.TESTS_RECORDED,
+    ]:
         raise HttpError(
             400,
             translate("cannot-publish-results-status"),
@@ -964,3 +1069,38 @@ def publish_case_results(request, pk: str):
     send_results_link(visit.case)
 
     return {"success": True}
+
+
+@router.get("/case/{pk}/reports/", response=list[AvailableReportFormSchema])
+@inject_language
+def list_case_report_forms(request, pk: str):
+    """List the report forms that can be prefilled for the latest results of a case."""
+    visit = get_case(request, pk)
+    return [
+        AvailableReportFormSchema(
+            id=form.pk,
+            name=form.name,
+            languages=[file.language for file in form.files.all()],
+        )
+        for form in available_report_forms(visit)
+    ]
+
+
+@router.get("/case/{pk}/reports/{form_pk}/{language}/")
+def download_case_report_form(request, pk: str, form_pk: int, language: str):
+    """Download a report form prefilled with the data of a case."""
+    visit = get_case(request, pk)
+    form = get_object_or_404(available_report_forms(visit), pk=form_pk)
+    file = get_object_or_404(form.files, language=language)
+    pdf = fill_report(file, visit, request.user)
+    VisitLog.objects.create(
+        visit=visit,
+        action=f"Report form downloaded: {form.name} ({language})",
+        user=request.user,
+    )
+    filename = f"{slugify(form.name)}-{visit.case.human_id}.pdf"
+    return HttpResponse(
+        pdf,
+        content_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )

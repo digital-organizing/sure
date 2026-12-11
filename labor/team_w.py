@@ -1,5 +1,6 @@
 from ftplib import FTP_TLS  # nosec
 from io import BytesIO
+
 from django.utils import timezone
 
 from labor.models import FTPConnection, HL7Result, Laboratory
@@ -20,7 +21,7 @@ class WindowsFTP_TLS(FTP_TLS):
         # We replace that method with a dummy function that does nothing.
         # This skips the polite shutdown handshake and just closes the socket later.
         if hasattr(conn, "unwrap"):
-            setattr(conn, "unwrap", lambda: None)
+            conn.unwrap = lambda: None  # ty: ignore[invalid-assignment]
 
         return conn, size
 
@@ -38,7 +39,7 @@ def upload_order(content: str, laboratory: Laboratory):
         timestamp = timezone.now().strftime("%Y%m%d%H%M%S")
         buffer = BytesIO(content.encode("utf-8"))
 
-        ftp.storbinary(f"STOR order_{timestamp}.txt", buffer)
+        ftp.storbinary(f"STOR order_{timestamp}.hl7", buffer)
 
 
 def retrieve_results(laboratory: Laboratory):

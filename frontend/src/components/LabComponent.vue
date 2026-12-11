@@ -60,6 +60,15 @@ function getValueFor(label: string) {
     : option.text_for_consultant || option.text || null
 }
 
+function getOptionCodeFor(label: string): string | null {
+  const question = clientQuestionnaire.value?.sections
+    .flatMap((s) => s.client_questions)
+    .find((q) => q.code === label)
+  const answer = clientAnswers.value?.find((a) => a.question === question?.id)
+  const code = answer?.choices[0]
+  return code === undefined ? null : String(code)
+}
+
 const selectedPrinter = ref<string | null>(null)
 
 if (!isInitialized.value) {
@@ -83,38 +92,42 @@ watch(dialogVisible, (visible) => {
   }
 })
 
+type LabSex = PatientDataSchema['sex']
+
+// Same bounds as the server: an earlier year is a typo ("200" for "2000")
+// that the lab would turn into a nonsense birth date.
+const MIN_BIRTH_YEAR = 1900
+const MAX_BIRTH_YEAR = new Date().getFullYear()
+
+// The codes of HL7 table 0001. The lab picks its reference ranges by them and
+// turned free text like "man" or "male" into "other" or even "female".
+const sexOptions = computed<{ value: LabSex; label: string }[]>(() => [
+  { value: 'F', label: t('lab-sex-female', 'Female').value },
+  { value: 'M', label: t('lab-sex-male', 'Male').value },
+  { value: 'O', label: t('lab-sex-other', 'Other').value },
+  { value: 'U', label: t('lab-sex-unknown', 'Unknown').value },
+])
+
+// Option codes of the SEX question (sex assigned at birth).
+const SEX_BY_OPTION_CODE: Record<string, LabSex> = { '1': 'F', '2': 'M' }
+
 const birthYear = ref<number | null>(null)
+const sex = ref<LabSex | null>(null)
+const note = ref('')
 
-watch(birthYear, (newYear) => {
-  if (newYear) {
-    const year = newYear
-    patientData.value.birth_year = year
-  } else {
-    patientData.value.birth_year = 0
-  }
-})
-
-const patientData = ref<PatientDataSchema>({
-  birth_year: 0,
-  gender: '',
-  note: '',
-})
+function isPlausibleBirthYear(year: number | null): year is number {
+  return year !== null && year >= MIN_BIRTH_YEAR && year <= MAX_BIRTH_YEAR
+}
 
 async function prefillPatientData() {
   await Promise.all([fetchClientAnswers(), fetchClientSchema()])
 
-  const birthYearValue = getValueFor('SEDFACT-BIRTHYEAR')
+  // Only take over what is valid, the consultant fills in the rest. A made up
+  // default would be sent to the lab as if the client had said so.
+  const year = parseInt(getValueFor('BIRTHYEAR') || '', 10)
+  birthYear.value = isPlausibleBirthYear(year) ? year : null
 
-  if (birthYearValue) {
-    const yearNum = parseInt(birthYearValue, 10)
-    if (!isNaN(yearNum)) {
-      birthYear.value = yearNum
-    } else {
-      birthYear.value = 2000
-    }
-  }
-
-  patientData.value.gender = getValueFor('SEDFACT-GENDER') || ''
+  sex.value = SEX_BY_OPTION_CODE[getOptionCodeFor('SEX') || ''] ?? null
 }
 
 onCaseRefresh(() => {
@@ -123,8 +136,13 @@ onCaseRefresh(() => {
 
 prefillPatientData()
 
+const patientData = computed<PatientDataSchema | null>(() => {
+  if (!isPlausibleBirthYear(birthYear.value) || !sex.value) return null
+  return { birth_year: birthYear.value, sex: sex.value, note: note.value }
+})
+
 function isPatientDataComplete(): boolean {
-  return patientData.value.birth_year !== 0 && patientData.value.gender.trim() !== ''
+  return patientData.value !== null
 }
 
 const allCancelled = computed(() => {
@@ -152,7 +170,7 @@ function testName(pk: number): string {
 }
 
 function submitOrder() {
-  if (!isPatientDataComplete()) {
+  if (!patientData.value) {
     return
   }
 
@@ -164,7 +182,7 @@ function submitOrder() {
 }
 
 async function printBarcodes(codes: string[]) {
-console.log('Printing barcodes:', codes)
+  console.log('Printing barcodes:', codes)
   if (hasConnectedPrinter.value) {
     await printLabels(codes)
     return
@@ -194,9 +212,11 @@ function codeForProfile(profile: string): string[] {
   console.log(order.codes)
   console.log(order.materials)
 
-
-  return requiredMaterialCodes?.map((code) => order.codes[order.materials.findIndex((c) => c === code)] || '') || []
-
+  return (
+    requiredMaterialCodes?.map(
+      (code) => order.codes[order.materials.findIndex((c) => c === code)] || '',
+    ) || []
+  )
 }
 
 function openDialog() {
@@ -253,19 +273,28 @@ defineExpose({
           <div class="form-field">
             <label>{{ t('birth-year') }}: </label>
             <InputNumber
-              v-model="patientData.birth_year"
+              v-model="birthYear"
               :label="t('birth-year')"
               required
               :use-grouping="false"
+              :min="MIN_BIRTH_YEAR"
+              :max="MAX_BIRTH_YEAR"
+              :invalid="birthYear !== null && !isPlausibleBirthYear(birthYear)"
             />
           </div>
           <div class="form-field">
-            <label>{{ t('gender') }}: </label>
-            <InputText v-model="patientData.gender" :label="t('gender')" required />
+            <label>{{ t('lab-sex', 'Sex') }}: </label>
+            <Select
+              v-model="sex"
+              :options="sexOptions"
+              option-label="label"
+              option-value="value"
+              :placeholder="t('lab-sex', 'Sex').value"
+            />
           </div>
           <div class="form-field">
             <label>{{ t('note') }} ({{ t('optional') }}): </label>
-            <Textarea v-model="patientData.note" :label="t('note')" rows="5" />
+            <Textarea v-model="note" :label="t('note')" rows="5" />
           </div>
 
           <Button
@@ -289,19 +318,17 @@ defineExpose({
               severity="secondary"
               rounded
               @click="printBarcodes(codeForProfile(profile.profile_code))"
-              :label="t('print').value + ' (' + codeForProfile(profile.profile_code).length + ')' "
+              :label="t('print').value + ' (' + codeForProfile(profile.profile_code).length + ')'"
             />
           </span>
           <span class="code">
             {{ profile.profile_code }}
           </span>
           <div class="materials">
-          <div class="material" v-for="code, idx in profile.material_codes" :key="code">
-            <strong>{{ t('material') }}:</strong> {{ profile.materials![idx] }} ({{
-              code
-            }})
+            <div class="material" v-for="(code, idx) in profile.material_codes" :key="code">
+              <strong>{{ t('material') }}:</strong> {{ profile.materials![idx] }} ({{ code }})
+            </div>
           </div>
-        </div>
           <span class="note">
             {{ profile.note }}
           </span>
@@ -332,16 +359,24 @@ defineExpose({
           <div class="codes">
             <strong>{{ t('barcodes') }}:</strong>
             <ul>
-              <li v-for="code, idx in order.codes" :key="'' + code">
+              <li v-for="(code, idx) in order.codes" :key="'' + code">
                 {{ code }}
                 ({{ order.materials[idx] }})
-                <Button v-if="order.status != 'cancelled'" size="small" icon="pi pi-print" severity="secondary" rounded @click="printBarcodes([code])" :label="t('print').value" />
+                <Button
+                  v-if="order.status != 'cancelled'"
+                  size="small"
+                  icon="pi pi-print"
+                  severity="secondary"
+                  rounded
+                  @click="printBarcodes([code])"
+                  :label="t('print').value"
+                />
               </li>
             </ul>
           </div>
-          
+
           <div class="note">
-           {{ order.note }}
+            {{ order.note }}
           </div>
 
           <div class="actions">

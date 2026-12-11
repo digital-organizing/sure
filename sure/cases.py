@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from django.db.models import Count, F, OuterRef, Prefetch, Q, QuerySet, Subquery
 from django.db.models.functions import Greatest
@@ -54,7 +54,9 @@ def annotate_last_modified(queryset: QuerySet[Visit]) -> QuerySet[Visit]:
     )
 
     latest_test_result = (
-        TestResult.objects.filter(test__visit=OuterRef("pk"))
+        TestResult.objects.filter(
+            test__visit=OuterRef("pk"), test__deleted_at__isnull=True
+        )
         .order_by("-created_at")
         .values("created_at")[:1]
     )
@@ -83,16 +85,26 @@ def annotate_latest_result(queryset: QuerySet[Test]) -> QuerySet[Test]:
     return queryset.annotate(latest_result=Subquery(latest_result_subquery[:1]))
 
 
-def prefetch_questionnaire(location: Location, internal=False):
-    client_questions_qs = ClientQuestion.objects.order_by("order").prefetch_related(
-        Prefetch("options", queryset=ClientOption.objects.order_by("order"))
-    )
-    excluded_question_ids = location.excluded_questions.values_list("id", flat=True)
-    included_question_ids = location.included_questions.values_list("id", flat=True)
+def filter_questions_for_location(queryset, excluded, included):
+    """Remove archived questions, optional questions the location opted out of and extra questions it did not opt in to."""
+    excluded_ids = excluded.values_list("id", flat=True)
+    included_ids = included.values_list("id", flat=True)
 
-    client_questions_qs = client_questions_qs.exclude(
-        id__in=excluded_question_ids, optional_for_centers=True
-    ).filter(Q(extra_for_centers=False) | Q(id__in=included_question_ids))
+    return (
+        queryset.filter(archived=False)
+        .exclude(id__in=excluded_ids, optional_for_centers=True)
+        .filter(Q(extra_for_centers=False) | Q(id__in=included_ids))
+    )
+
+
+def prefetch_questionnaire(location: Location, internal=False):
+    client_questions_qs = filter_questions_for_location(
+        ClientQuestion.objects.order_by("order").prefetch_related(
+            Prefetch("options", queryset=ClientOption.objects.order_by("order"))
+        ),
+        location.excluded_questions,
+        location.included_questions,
+    )
 
     query = Questionnaire.objects.prefetch_related(
         Prefetch(
@@ -110,10 +122,15 @@ def prefetch_questionnaire(location: Location, internal=False):
         query = query.prefetch_related(
             Prefetch(
                 "consultant_questions",
-                queryset=ConsultantQuestion.objects.order_by("order").prefetch_related(
-                    Prefetch(
-                        "options", queryset=ConsultantOption.objects.order_by("order")
-                    )
+                queryset=filter_questions_for_location(
+                    ConsultantQuestion.objects.order_by("order").prefetch_related(
+                        Prefetch(
+                            "options",
+                            queryset=ConsultantOption.objects.order_by("order"),
+                        )
+                    ),
+                    location.excluded_consultant_questions,
+                    location.included_consultant_questions,
                 ),
             )
         )
@@ -122,7 +139,7 @@ def prefetch_questionnaire(location: Location, internal=False):
 
 def get_test_results(visit):
     return (
-        TestResult.objects.filter(test__visit=visit)
+        TestResult.objects.filter(test__visit=visit, test__deleted_at__isnull=True)
         .annotate(
             is_latest=Subquery(
                 TestResult.objects.filter(test_id=OuterRef("test_id"))
@@ -139,14 +156,15 @@ def get_case_tests_with_latest_results(
 ) -> QuerySet[Test]:
     test_latest_result_ids = get_test_results(visit)
 
+    # Clients are only allowed to see results if all results are information_by_sms=True
     if (
         filter_client is True
-    ):  # Clients are only allowed to see results if all results are information_by_sms=True
-        if test_latest_result_ids.filter(
+        and test_latest_result_ids.filter(
             result_option__information_by_sms=False,
             test__test_kind__rapid=False,
-        ).exists():
-            return Test.objects.none()
+        ).exists()
+    ):
+        return Test.objects.none()
     if filter_client is False:  # Return only results that are not information_by_sms
         test_latest_result_ids = test_latest_result_ids.filter(
             result_option__information_by_sms=False
@@ -208,8 +226,8 @@ def show_question(question, answers):
     if not show_for_options:
         return True
 
+    option: ClientOption
     for option in show_for_options:
-        option: ClientOption = option
         # answer record in answers dict contains 'codes' list
         answer = answers.get(option.question.code, None)
         if not answer:
@@ -277,10 +295,9 @@ def get_client_answers_export(visit: Visit):
 
     answers = {}
 
+    question: ClientQuestion
     for section in visit.questionnaire.sections.all():
         for question in section.client_questions.all():
-            question: ClientQuestion = question
-
             if not show_question(question, answers):
                 continue
 
@@ -318,13 +335,12 @@ def get_consultant_answers_export(visit: Visit):
     lang = visit.case.language
     answers_map = {}
     for ans in all_answers:
-        if ans.question_id not in answers_map:  # type: ignore
-            answers_map[ans.question_id] = ans  # type: ignore
+        if ans.question_id not in answers_map:
+            answers_map[ans.question_id] = ans
 
     output = {}
+    question: ConsultantQuestion
     for question in visit.questionnaire.consultant_questions.all():
-        question: ConsultantQuestion = question
-
         answer = answers_map.get(question.pk)
         if not answer:
             answer_record = {
@@ -335,7 +351,7 @@ def get_consultant_answers_export(visit: Visit):
             # Use prefetched options from the question
             options: dict[str, ClientOption] = {
                 opt.code: opt for opt in question.options.all()
-            }  # type: ignore
+            }
             answers_en = _translate_answer_choices(
                 answer.choices, answer.texts, options, lang
             )
@@ -358,9 +374,8 @@ def get_test_results_export(visit: Visit, test_kinds=None):
     # Pre-map visit tests for faster lookup
     visit_tests = {t.test_kind.pk: t for t in visit.tests.all()}
 
+    test_kind: TestKind
     for test_kind in test_kinds:
-        test_kind: TestKind = test_kind
-
         output[f"{test_kind.name}"] = None
         if test_kind.interpretation_needed:
             output[f"{test_kind.name} [{test_kind.note}]"] = None
@@ -391,6 +406,7 @@ def _color_for_status(status):
         VisitStatus.CLIENT_SUBMITTED: "bg-yellow-100",
         VisitStatus.CONSULTANT_SUBMITTED: "bg-blue-600",
         VisitStatus.TESTS_RECORDED: "bg-blue-100",
+        VisitStatus.RESULTS_INGESTED: "bg-orange-100",
         VisitStatus.RESULTS_RECORDED: "bg-primary-500",
         VisitStatus.CLOSED: "bg-gray-50",
     }
@@ -408,7 +424,7 @@ def dashboard_callback(request, context):
     return context
 
 
-def _get_col(count: int, total: int) -> Dict[str, Any]:
+def _get_col(count: int, total: int) -> dict[str, Any]:
     """Helper to format a single cell in the cohort table."""
     return {
         "value": count,
@@ -420,10 +436,10 @@ def _get_col(count: int, total: int) -> Dict[str, Any]:
 
 def _build_cohort_data(
     query,
-    group_by_fields: List[str],
-    status_choices: List[Tuple],
-    all_groups: Optional[List[Dict]] = None,
-) -> Dict[str, Any]:
+    group_by_fields: list[str],
+    status_choices: list[tuple],
+    all_groups: list[dict] | None = None,
+) -> dict[str, Any]:
     """
     Generic cohort data builder that aggregates visits by status and a grouping field.
 
@@ -505,7 +521,7 @@ def _build_cohort_data(
                     "subtitle": f"Total {data['total']}",
                 },
                 "cols": [
-                    _get_col(data["counts"].get(status[0], 0), total)  # ty: ignore[unresolved-attribute]
+                    _get_col(data["counts"].get(status[0], 0), total)  # ty: ignore[missing-union-attribute]
                     for status in status_choices
                 ],
             }
@@ -524,7 +540,7 @@ def _build_cohort_data(
     }
 
 
-def case_cohort_by_tenants(filter: Optional[Dict] = None) -> Dict[str, Any]:
+def case_cohort_by_tenants(filter: dict | None = None) -> dict[str, Any]:
     """Generate cohort data grouped by tenants."""
     if filter is None:
         filter = {}
@@ -543,8 +559,8 @@ def case_cohort_by_tenants(filter: Optional[Dict] = None) -> Dict[str, Any]:
 
 
 def case_cohort_by_location(
-    tenant: Tenant, filter: Optional[Dict] = None
-) -> Dict[str, Any]:
+    tenant: Tenant, filter: dict | None = None
+) -> dict[str, Any]:
     """Generate cohort data grouped by locations for a specific tenant."""
     if filter is None:
         filter = {}

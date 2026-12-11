@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { type ClientQuestionSchema, type ConsultantQuestionSchema, type TestSchema } from '@/client'
 import ConsultantSection from '@/components/ConsultantSection.vue'
+import ReportFormsComponent from '@/components/ReportFormsComponent.vue'
 import { useCase } from '@/composables/useCase'
 import { useTexts } from '@/composables/useTexts'
 import { userAnswersStore } from '@/stores/answers'
@@ -193,6 +194,8 @@ function onNext() {
         @click="copyTestsToClipboard"
       />
     </section>
+
+    <ReportFormsComponent v-if="visit?.hospital_mode" :caseId="caseId" />
   </section>
   <footer class="case-footer">
     <Button :label="t('back').value" severity="secondary" @click="onBack()" />

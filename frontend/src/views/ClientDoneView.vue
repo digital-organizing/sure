@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { tenantsApiGetDoneInstructions, tenantsApiGetLocationById } from '@/client'
 import ClientLogoFooter from '@/components/ClientLogoFooter.vue'
 import ClientLogoHeader from '@/components/ClientLogoHeader.vue'
+import PrivacyPanel from '@/components/PrivacyPanel.vue'
 import { useTexts } from '@/composables/useTexts'
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useAdvertisement } from '@/composables/useAdvertisements'
 import { useRender } from '@/composables/useRender'
 
@@ -11,17 +13,34 @@ const props = defineProps<{
   showCaseId: boolean
 }>()
 
-const { getText: t, onLanguageChange } = useTexts()
+const { getText: t, formatText: f, language, onLanguageChange } = useTexts()
 const { showAdvertisements, fetchAdvertisements } = useAdvertisement()
 const { renderMarkdown } = useRender()
+const hospitalMode = ref(false)
+const doneInstructions = ref<string | null>(null)
+
+async function fetchDoneInstructions() {
+  const response = await tenantsApiGetDoneInstructions({
+    path: { case_id: props.caseId },
+    query: { lang: language.value },
+  })
+  doneInstructions.value = response.data?.done_instructions?.trim()
+    ? response.data.done_instructions
+    : null
+}
 
 fetchAdvertisements(props.caseId)
+fetchDoneInstructions()
 
 onLanguageChange(() => {
   fetchAdvertisements(props.caseId)
+  fetchDoneInstructions()
 })
 
 onMounted(() => {
+  tenantsApiGetLocationById({ path: { case_id: props.caseId } }).then((response) => {
+    hospitalMode.value = Boolean(response.data?.hospital_mode)
+  })
   setTimeout(() => {
     scrollTo({ top: 0, behavior: 'smooth' })
   }, 100)
@@ -37,12 +56,38 @@ onMounted(() => {
       <h1 class="client-h1" style="margin: 0">
         {{ t('client-done-title') }}
       </h1>
-      <p v-if="showCaseId" class="client-body" style="margin: 0">
-        {{ t('client-done-note') }}
-      </p>
-      <p v-if="showCaseId" id="client-done-caseid" style="margin: 0">
-        {{ props.caseId }}
-      </p>
+      <template v-if="hospitalMode">
+        <div
+          class="client-body"
+          style="margin: 0"
+          v-html="
+            f('client-done-hospital-message', [{ key: 'case_id', value: props.caseId }], true).value
+          "
+        />
+        <div
+          v-if="doneInstructions"
+          class="client-body"
+          style="margin: 0"
+          v-html="renderMarkdown(doneInstructions)"
+        />
+        <PrivacyPanel />
+      </template>
+      <template v-else>
+        <template v-if="showCaseId">
+          <p class="client-body" style="margin: 0">
+            {{ t('client-done-note') }}
+          </p>
+          <p id="client-done-caseid" style="margin: 0">
+            {{ props.caseId }}
+          </p>
+        </template>
+        <div
+          v-if="doneInstructions"
+          class="client-body"
+          style="margin: 0"
+          v-html="renderMarkdown(doneInstructions)"
+        />
+      </template>
     </div>
     <Message
       class="client-done-advertisement"

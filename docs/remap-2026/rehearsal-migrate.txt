@@ -1,0 +1,26 @@
+Operations to perform:
+  Apply all migrations: admin, auth, axes, constance, contenttypes, django_agent_trust, django_celery_beat, django_celery_results, guard, labor, otp_hotp, otp_static, otp_totp, sessions, sms, sure, tenants, texts
+Running migrations:
+  Applying labor.0014_alter_hl7result_options_hl7result_attempts... OK
+  Applying labor.0015_mappingimport... OK
+  Applying sure.0056_test_soft_delete... OK
+  Applying sure.0057_alter_questionnaire_locations... OK
+  Applying sure.0058_alter_historicalvisit_status_alter_visit_status... OK
+  Applying sure.0059_report_forms... OK
+  Applying sure.0060_consultantquestion_extra_for_centers_and_more... OK
+  Applying tenants.0028_location_excluded_consultant_questions_and_more... OK
+  Applying tenants.0029_invitation_mail_placeholders... OK
+  Applying tenants.0030_hash_api_tokens... OK
+  Applying sms.0003_category_and_location... OK
+  Applying sure.0061_visit_client_submitted_at... OK
+  Applying sure.0062_unique_file_keys... OK
+  Applying sure.0063_token_failed_attempts... OK
+  Applying sure.0064_question_archived... OK
+  Applying tenants.0031_historicallocation_hospital_mode_and_more... OK
+  Applying tenants.0032_historicallocation_done_instructions_and_more... OK
+  Applying texts.0002_past_case_warning... OK
+  Applying texts.0003_report_forms... OK
+  Applying texts.0004_client_step_errors... OK
+  Applying texts.0005_hospital_mode... OK
+  Applying texts.0006_hospital_privacy_notice... OK
+  Applying texts.0007_remove_hospital_privacy_texts... OK

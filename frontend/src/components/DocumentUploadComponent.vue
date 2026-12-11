@@ -3,9 +3,14 @@ import { sureApiGetDocumentLink } from '@/client'
 import { useCase } from '@/composables/useCase'
 import { useTexts } from '@/composables/useTexts'
 import { formatDate } from '@vueuse/core'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+
+// Locked while the client cannot see results at all, a document would never
+// reach them. Existing documents stay readable, e.g. the lab report.
+defineProps<{ locked?: boolean }>()
 
 const { documents, uploadDocument, setDocumentHidden, visit, error } = useCase()
+const isHospitalMode = computed(() => Boolean(visit.value?.hospital_mode))
 const { getText: t } = useTexts()
 
 const fileName = ref('')
@@ -57,13 +62,15 @@ function onSelect(event: unknown) {
           {{ document.name }}
         </span>
         <span class="small"
-          >{{ formatDate(new Date(document.uploaded_at), 'YYYY-MM-DD HH:mm') }} -
-          {{ document.user.first_name }} {{ document.user.last_name }} ({{
-            document.user.tenant
-          }})</span
-        >
+          >{{ formatDate(new Date(document.uploaded_at), 'YYYY-MM-DD HH:mm') }}
+          <template v-if="document.user">
+            - {{ document.user.first_name }} {{ document.user.last_name }} ({{
+              document.user.tenant
+            }})
+          </template>
+        </span>
       </div>
-      <div class="actions">
+      <div class="actions" v-if="!isHospitalMode">
         <label :for="'toggle_' + document.id!">{{
           document.hidden ? t('hidden') : t('visible')
         }}</label>
@@ -71,12 +78,21 @@ function onSelect(event: unknown) {
           :input-id="'toggle_' + document.id!"
           :label="document.hidden ? t('hidden').value : t('visible').value"
           :model-value="!document.hidden"
+          :disabled="locked"
           @update:model-value="(value: boolean) => setDocumentHidden(document.id!, !value)"
         />
       </div>
     </div>
 
-    <div class="upload-row">
+    <Message severity="warn" variant="simple" size="small" v-if="locked">
+      {{
+        t(
+          'client-communication-locked',
+          'The results have to be communicated by phone. The client does not see notes or documents, so nothing can be added.',
+        )
+      }}
+    </Message>
+    <div class="upload-row" v-if="!locked">
       <div class="input-row">
         <InputText v-model="fileName" :placeholder="t('give-file-name').value" />
         <FileUpload
@@ -100,8 +116,15 @@ function onSelect(event: unknown) {
     <Message severity="error" v-if="error" size="small" variant="simple">
       {{ error }}
     </Message>
-    <Message severity="info" variant="simple" size="small">
-      {{ t('document-upload-info') }}
+    <Message severity="info" variant="simple" size="small" v-if="!locked">
+      {{
+        isHospitalMode
+          ? t(
+              'hospital-mode-internal-only',
+              'Hospital mode: notes and documents are internal only and are never visible to clients.',
+            )
+          : t('document-upload-info')
+      }}
     </Message>
   </Panel>
 </template>

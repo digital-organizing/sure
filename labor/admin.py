@@ -1,28 +1,38 @@
 from django.contrib import admin
 from django.db.models.query import QuerySet
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.http.request import HttpRequest
-
 from django.shortcuts import redirect
-from django.urls import reverse
-from unfold.decorators import action
+from django.urls import URLPattern, path, reverse
+from django.utils.html import format_html
+from django.utils.text import slugify
+from simple_history.admin import SimpleHistoryAdmin
 from unfold.admin import ModelAdmin, TabularInline
+from unfold.decorators import action
+
 from labor.models import (
     FTPConnection,
+    HL7Result,
     Laboratory,
     LabOrder,
     LabOrderCounter,
+    LocationToLab,
+    MappingImport,
     OrderStatus,
     ResultMapping,
     TestProfile,
-    LocationToLab,
 )
-from labor.tasks import process_order, retrieve_results_task
-from sure.models import TestResultOption
-
-from simple_history.admin import SimpleHistoryAdmin
+from labor.tasks import (
+    MAX_PROCESSING_ATTEMPTS,
+    process_single_result,
+    retrieve_results_task,
+    upload_single_order,
+)
+from sure.models import TestResultOption, signed_download_url
 
 from .forms import FTPConnectionForm
+from .mapping import export_workbook
+from .views import MappingImportView
 
 
 class FTPConnectionInline(TabularInline):
@@ -32,16 +42,48 @@ class FTPConnectionInline(TabularInline):
     form = FTPConnectionForm
 
 
+def _download_link(obj: MappingImport) -> str:
+    if not obj.file:
+        return "-"
+    return format_html(
+        '<a href="{}">{}</a>', signed_download_url(obj.file, obj.filename), obj.filename
+    )
+
+
+class MappingImportInline(TabularInline):
+    """The audit trail of the mapping on the laboratory page."""
+
+    model = MappingImport
+    extra = 0
+    fields = ("imported_at", "imported_by", "download", "changes")
+    readonly_fields = fields
+    show_change_link = True
+    max_num = 0
+
+    @admin.display(description="File")
+    def download(self, obj: MappingImport) -> str:
+        return _download_link(obj)
+
+    def has_add_permission(self, *args, **kwargs) -> bool:
+        return False
+
+    def has_change_permission(self, *args, **kwargs) -> bool:
+        return False
+
+    def has_delete_permission(self, *args, **kwargs) -> bool:
+        return False
+
+
 @admin.register(Laboratory)
 class LaboratoryAdmin(ModelAdmin):
     list_display = ("name",)
     search_fields = ("name",)
 
-    inlines = [FTPConnectionInline]
+    inlines = [FTPConnectionInline, MappingImportInline]
 
     autocomplete_fields = ("managers",)
 
-    actions_detail = ["fetch_results"]
+    actions_detail = ["fetch_results", "export_mapping", "import_mapping"]
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
@@ -50,7 +92,47 @@ class LaboratoryAdmin(ModelAdmin):
 
         return qs.filter(managers=request.user)
 
-    @action(description="Fetch results", icon="refresh")  # ty:ignore[call-non-callable]
+    def get_urls(self) -> list[URLPattern]:
+        import_view = self.admin_site.admin_view(
+            MappingImportView.as_view(model_admin=self)
+        )
+        return [
+            path(
+                "<path:object_id>/import-mapping/",
+                import_view,
+                name="labor_laboratory_mapping_import",
+            ),
+        ] + super().get_urls()
+
+    @action(description="Export test mapping", icon="download")
+    def export_mapping(self, request, object_id):
+        laboratory = self.get_object(request, object_id)
+        if not laboratory:
+            raise Http404
+        return HttpResponse(
+            export_workbook(laboratory),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="test_mapping_{slugify(laboratory.name)}.xlsx"'
+                )
+            },
+        )
+
+    @action(
+        description="Import test mapping",
+        icon="upload",
+        permissions=["import_mapping"],
+    )
+    def import_mapping(self, request, object_id):
+        return redirect(
+            reverse("admin:labor_laboratory_mapping_import", args=[object_id])
+        )
+
+    def has_import_mapping_permission(self, request, object_id=None) -> bool:
+        return request.user.has_perms(MappingImportView.permission_required)
+
+    @action(description="Fetch results", icon="refresh")
     def fetch_results(self, request, object_id):
         laboratory = self.get_object(request, object_id)
         if not laboratory:
@@ -142,7 +224,7 @@ class LabOrderAdmin(SimpleHistoryAdmin, ModelAdmin):
 
     actions_detail = ["download_hl7", "upload_hl7"]
 
-    @action(description="Download HL7 content", icon="download")  # ty:ignore[call-non-callable]
+    @action(description="Download HL7 content", icon="download")
     def download_hl7(self, request, object_id):
         order = self.get_object(request, object_id)
         if not order:
@@ -159,7 +241,7 @@ class LabOrderAdmin(SimpleHistoryAdmin, ModelAdmin):
             },
         )
 
-    @action(description="Upload", icon="upload")  # ty:ignore[call-non-callable]
+    @action(description="Upload", icon="upload")
     def upload_hl7(self, request, object_id):
         obj = self.get_object(request, object_id)
         if not obj:
@@ -173,7 +255,7 @@ class LabOrderAdmin(SimpleHistoryAdmin, ModelAdmin):
                 level="error",
             )
             return redirect(reverse("admin:labor_laborder_change", args=[object_id]))
-        process_order(obj.id)
+        upload_single_order.delay(obj.pk)
         self.message_user(request, "Lab order upload started.", level="success")
         return redirect(reverse("admin:labor_laborder_change", args=[object_id]))
 
@@ -195,3 +277,93 @@ class LabOrderAdmin(SimpleHistoryAdmin, ModelAdmin):
         if not consultant:
             return qs.none()
         return qs.filter(visit__case__location__tenant=consultant.tenant)
+
+
+@admin.register(HL7Result)
+class HL7ResultAdmin(ModelAdmin):
+    """Visibility into what the lab sent and why processing failed.
+
+    Without this the scheduled task wrote errors into a field nobody could
+    read, and a message that failed for a fixable reason had no way back in.
+    """
+
+    list_display = (
+        "__str__",
+        "laboratory",
+        "created_at",
+        "processed_at",
+        "attempts",
+        "processing_state",
+    )
+    list_filter = ("laboratory", "processed_at", "created_at")
+    search_fields = ("content", "logs")
+    readonly_fields = ("created_at", "processed_at", "attempts", "content", "logs")
+    date_hierarchy = "created_at"
+
+    actions_detail = ["reprocess"]
+
+    @admin.display(description="State")
+    def processing_state(self, obj: HL7Result) -> str:
+        if obj.processed_at:
+            return "Processed"
+        if obj.attempts >= MAX_PROCESSING_ATTEMPTS:
+            return f"Given up after {obj.attempts} attempts"
+        if obj.attempts:
+            return f"Failed {obj.attempts}x, will retry"
+        return "Pending"
+
+    def has_add_permission(self, *args, **kwargs) -> bool:
+        return False
+
+    def has_change_permission(self, *args, **kwargs) -> bool:
+        return False
+
+    @action(description="Process again", icon="refresh")
+    def reprocess(self, request, object_id):
+        result = self.get_object(request, object_id)
+        if not result:
+            self.message_user(request, "HL7 result not found.", level="error")
+            return redirect(reverse("admin:labor_hl7result_changelist"))
+
+        # Clear the attempt count so a message abandoned earlier gets a fresh
+        # run once the underlying cause (a missing profile, say) is fixed.
+        result.attempts = 0
+        result.save(update_fields=["attempts"])
+        process_single_result.delay(result.pk)
+
+        self.message_user(request, "Processing started.", level="success")
+        return redirect(reverse("admin:labor_hl7result_change", args=[object_id]))
+
+
+@admin.register(MappingImport)
+class MappingImportAdmin(ModelAdmin):
+    """Who imported which mapping file when, and what it changed.
+
+    Read only: the trail must not be edited or removed from the admin.
+    """
+
+    list_display = ("__str__", "laboratory", "imported_by", "imported_at", "download")
+    list_filter = ("laboratory", "imported_at")
+    search_fields = ("filename", "changes", "imported_by__username")
+    fields = ("laboratory", "imported_at", "imported_by", "download", "changes")
+    readonly_fields = fields
+    date_hierarchy = "imported_at"
+
+    @admin.display(description="File")
+    def download(self, obj: MappingImport) -> str:
+        return _download_link(obj)
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request).select_related("laboratory", "imported_by")
+        if request.user.is_superuser:
+            return qs
+        return qs.filter(laboratory__managers=request.user)
+
+    def has_add_permission(self, *args, **kwargs) -> bool:
+        return False
+
+    def has_change_permission(self, *args, **kwargs) -> bool:
+        return False
+
+    def has_delete_permission(self, *args, **kwargs) -> bool:
+        return False

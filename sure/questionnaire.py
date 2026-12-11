@@ -201,7 +201,11 @@ def _question_specials(question) -> str:
     show_for_options = (
         question.show_for_options.all() if isinstance(question, ClientQuestion) else []
     )
-    for option in show_for_options:
+    # Sorted in Python: the relation has no order, and the prefetch would be lost
+    # by order_by, so the export would differ from run to run.
+    for option in sorted(
+        show_for_options, key=lambda o: (o.question.order, o.order, o.pk)
+    ):
         conditions.setdefault(option.question.code, []).append(option.code)
     if conditions:
         specials.append(

@@ -62,6 +62,7 @@ from sure.forms import CohortFilterForm
 from sure.models import (
     ClientOption,
     ClientQuestion,
+    ClientQuestionCondition,
     ConsultantOption,
     ConsultantQuestion,
     ExportStatus,
@@ -120,6 +121,16 @@ class ClientOptionInline(TabularInline, TranslationTabularInline):
     extra = 1
     ordering_field = "order"
     hide_ordering_field = True
+
+
+class ClientQuestionConditionInline(TabularInline):
+    """Further conditions, all of which must hold for the question to be shown."""
+
+    model = ClientQuestionCondition
+    fk_name = "question"
+    extra = 0
+    fields = ("depends_on", "negate", "options", "entries")
+    autocomplete_fields = ("depends_on", "options")
 
 
 class ClientQuestionInline(TabularInline, TranslationTabularInline):
@@ -283,6 +294,28 @@ class QuestionaireAdmin(
                     if new_show_options:
                         new_question.show_for_options.set(new_show_options)
 
+            # 3b. The further conditions, pointing to the copied questions and options
+            for old_question_id, new_question in question_mapping.items():
+                for condition in ClientQuestionCondition.objects.filter(
+                    question_id=old_question_id
+                ).prefetch_related("options"):
+                    depends_on = question_mapping.get(condition.depends_on_id)
+                    if depends_on is None:
+                        continue
+                    new_condition = ClientQuestionCondition.objects.create(
+                        question=new_question,
+                        depends_on=depends_on,
+                        negate=condition.negate,
+                        entries=list(condition.entries),
+                    )
+                    new_condition.options.set(
+                        [
+                            option_mapping[option.pk]
+                            for option in condition.options.all()
+                            if option.pk in option_mapping
+                        ]
+                    )
+
             # 4. Duplicate ConsultantQuestions and their options
             for question in original.consultant_questions.all():
                 new_c_question = self._clone_instance(
@@ -353,7 +386,7 @@ class ClientQuestionAdmin(SimpleHistoryAdmin, ModelAdmin, TabbedTranslationAdmin
     list_filter = ("section", "section__questionnaire")
     ordering = ("section__questionnaire__name", "section__order", "order")
     list_editable = ("label_en",)
-    inlines = [ClientOptionInline]
+    inlines = [ClientOptionInline, ClientQuestionConditionInline]
 
     autocomplete_fields = ("show_for_options",)
 

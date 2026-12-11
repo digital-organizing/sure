@@ -108,6 +108,8 @@ def create_export(export_id: int) -> None:
         .prefetch_related(
             "questionnaire__sections__client_questions__options",
             "questionnaire__sections__client_questions__show_for_options__question",
+            "questionnaire__sections__client_questions__conditions__options",
+            "questionnaire__sections__client_questions__conditions__depends_on",
             "questionnaire__consultant_questions__options",
             "client_answers",
             "consultant_answers",

@@ -157,8 +157,8 @@ Done in the evening, following "On the day" below. Prod had no answers after 17:
    - VCT `SUF-gb2b89w`: gender 2 Man, sex 1 Female, report form gender FtM, reminder
      "4 weeks" due 8 Jan 2027
    - VCT `SUF-w3w9yr5`: gender 2 Man, sex 2 Male, report form gender m
-   - Outreach `SUF-nw4dhmf`: gender 2 Man, sex 2 Male, report form gender m; the
-     consultant part (reminder) was not filled in
+   - Outreach `SUF-nw4dhmf`: gender 2 Man, sex 2 Male, report form gender m,
+     reminder "3 months" due 5 Mar 2027 (the app counts a month as 4 weeks)
    - not checked: lab order prefill (not live with any lab or location yet) and a
      filled report form PDF (needs a test result linked to a form)
 

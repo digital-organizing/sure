@@ -151,6 +151,16 @@ Done in the evening, following "On the day" below. Prod had no answers after 17:
    sex 1 = Female.
 7. **Open sessions:** no answers at all between T0 and T1, none after T1 on older
    visits. No errors in the web and celery logs since T0.
+8. **Checks afterwards:** the questionnaire export matches the codebook in every
+   code (differences listed under "After the switch"); the visit export has the new
+   column names and codes. Test visits at "1-d/o Teststelle":
+   - VCT `SUF-gb2b89w`: gender 2 Man, sex 1 Female, report form gender FtM, reminder
+     "4 weeks" due 8 Jan 2027
+   - VCT `SUF-w3w9yr5`: gender 2 Man, sex 2 Male, report form gender m
+   - Outreach `SUF-nw4dhmf`: gender 2 Man, sex 2 Male, report form gender m; the
+     consultant part (reminder) was not filled in
+   - not checked: lab order prefill (not live with any lab or location yet) and a
+     filled report form PDF (needs a test result linked to a form)
 
 Reports: `docs/remap-2026/prod-dry-run-2026-12-11.txt`, `prod-commit-2026-12-11.txt`
 (also `remap-dry-run.txt` and `remap-commit.txt` in `/home/debian/sure/prod`).
@@ -295,6 +305,12 @@ the consultant or the client, or correct them in the admin.
 - **To do:** add a codebook sheet to the visit export (the questionnaires in the
   layout of `questionnaires_workbook` in `sure/questionnaire.py`), so an export
   explains its own codes.
+- **To do:** `BIRTHCOUNTRY` stores the placeholder "Please select:" as the answer
+  text when no country is chosen (one option, code 1, the country is the text). On
+  11 Dec 2026, 969 of 24,109 answers held it, the first from 3 Jan 2026; in the visit
+  export they look like an answer (code 1) but are missing (99). Not caused by the
+  recode. Fix the frontend so the placeholder does not count as an answer, and agree
+  with AHS how to clean up the stored ones.
 - Fix the typos in the questionnaire texts in the admin ("collegue", "Gender
   idenity"). Text changes are fine, but codes of answered options must not be changed
   in the admin any more: a change of meaning gets a new code.

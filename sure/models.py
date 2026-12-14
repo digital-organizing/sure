@@ -456,7 +456,10 @@ class BaseQuestion(models.Model):
         max_length=255,
         blank=True,
         verbose_name=_("Validation"),
-        help_text=_("Regex validation for open text questions"),
+        help_text=_(
+            "Input mask for open text questions, 9 stands for a digit, e.g. 9999 "
+            "for a year"
+        ),
     )
 
     optional_for_centers = models.BooleanField(

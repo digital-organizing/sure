@@ -288,7 +288,7 @@ class TestImportVariant(CodebookImportTestCase):
                 birthyear.label_en,
                 birthyear.question_text_de,
             ),
-            ("open text field", r"^\d{4}$", "Year", "Geburtsjahr?"),
+            ("open text field", "9999", "Year", "Geburtsjahr?"),
         )
         self.assertEqual(
             list(birthyear.options.values_list("code", "allow_text")), [("1", True)]
@@ -495,7 +495,7 @@ class TestImportWorkbook2027(CodebookImportTestCase):
             sorted(o.code for o in vct["CAGEAID_1"].show_for_options.all()),
             ["1", "2", "3", "96"],
         )
-        self.assertEqual(vct["POSTCODE_5"].validation, r"^\d{5}$")
+        self.assertEqual(vct["POSTCODE_5"].validation, "99999")
         self.assertEqual(
             [
                 (c.depends_on.code, c.negate, c.entries)

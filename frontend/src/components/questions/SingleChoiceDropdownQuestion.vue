@@ -10,6 +10,7 @@ import {
 import { useQuestionAnswer } from '@/composables/useQuestionAnswer'
 import type { ComputedRef } from 'vue'
 import { useTexts } from '@/composables/useTexts'
+import { sortChoices } from '@/composables/sortChoices'
 
 const props = defineProps<{
   question: ClientQuestionSchema | ConsultantQuestionSchema
@@ -18,7 +19,17 @@ const props = defineProps<{
 }>()
 
 const { answer, updateAnswer } = useQuestionAnswer(props.question, props.remote, props.consultant)
-const { getText: t } = useTexts()
+const { getText: t, language } = useTexts()
+
+// Switzerland first, the others alphabetically in the language of the questionnaire
+const sortedChoices = computed<Record<string, string[]>>(() =>
+  Object.fromEntries(
+    (props.question.options ?? []).map((option) => [
+      option.code,
+      sortChoices((option.choices as string[] | null | undefined) ?? [], language.value),
+    ]),
+  ),
+)
 
 // The option picked with the radio buttons. Kept apart from the answer, because an
 // option with a drop-down is only an answer once an entry of the drop-down is chosen;
@@ -129,7 +140,7 @@ defineExpose({
         v-model="dropdownSelections[option.code!]"
         @change="triggerDropdownUpdate"
         filter
-        :options="option.choices"
+        :options="sortedChoices[option.code!]"
         :placeholder="t('client-question-select-option-placeholder').value"
         class="dropdown-select"
         :class="{ only: question.options.length <= 1 }"

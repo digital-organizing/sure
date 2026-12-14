@@ -14,17 +14,25 @@ The workbook (e.g. `SURE_Questions_in_all_languages_2027-01-01.xlsx`) has one sh
 The number of a question decides its section and position in a variant, so a
 question can sit in different sections in different variants.
 
-Specials of a question: "Extra" (opt-in for centres; "(not extra)" after a number
-overrides it for that variant) and "Conditional: …", which becomes the options the
-question is shown for. Specials of an option: "Allow text" and "Exclusive".
+Specials of a question: "Extra" (opt-in for centres in every variant) and
+"Conditional: …", which becomes the options or list entries the question is shown
+for. "(extra)" after the number of a variant makes the question opt-in in that
+variant only, "(not extra)" leaves a variant out. Specials of an option: "Allow
+text" and "Exclusive".
 
-The workbook has no consultant questions; they can be copied from an existing
+The label column of a question, section or option is what the consultant sees (an
+option's `text_for_consultant`).
+
+A row with "CONSULTANT" in every variant column starts the consultant questions;
+their texts are in the label columns. "Tags" are the visit's tags and not imported.
+Without such rows, consultant questions can be copied from an existing
 questionnaire.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 import openpyxl
@@ -40,7 +48,12 @@ from sure.models import (
 )
 
 ABSENT = {"", "n/a", "-"}
-NOT_EXTRA = re.compile(r"\(\s*not extra\s*\)", re.IGNORECASE)
+#: "(extra)" or "(not extra)" after the number of a variant
+EXTRA_MARK = re.compile(r"\(\s*(?P<not>not\s+)?extra\s*\)", re.IGNORECASE)
+#: The row that starts the consultant questions has this in every variant column
+CONSULTANT_MARK = "consultant"
+TAGS_FORMAT = "tags"
+LONG_TEXT_FORMAT = "long text field"
 LIST_FORMAT = "single selection from list"
 NUMBER_FORMATS = {"four-digit number": r"^\d{4}$", "five-digit number": r"^\d{5}$"}
 CHOICE_FORMATS = {
@@ -89,9 +102,12 @@ class QuestionSpec:
     answer_format: str
     specials: str
     texts: Texts
-    #: Number per variant, e.g. {"VCT": "2_01"}; with "(not extra)" removed
+    #: Number per variant, e.g. {"VCT": "2_01"}; with "(extra)" removed
     numbers: dict[str, str]
-    not_extra: set[str]
+    #: Variants in which centres opt in to the question
+    extra: set[str]
+    #: A consultant question; its texts come from the label columns
+    consultant: bool = False
     options: list[OptionSpec] = field(default_factory=list)
 
 
@@ -110,7 +126,12 @@ class Codebook:
 
 
 def _cell(value) -> str:
-    return "" if value is None else str(value).strip()
+    """The text of a cell without invisible format characters (e.g. U+2064, which
+    texts copied from the app carry); non-breaking spaces stay."""
+    if value is None:
+        return ""
+    text = "".join(ch for ch in str(value) if unicodedata.category(ch) != "Cf")
+    return text.strip()
 
 
 def _number(value) -> str:
@@ -118,7 +139,25 @@ def _number(value) -> str:
     text = _cell(value)
     if text.lower() in ABSENT:
         return ""
-    return NOT_EXTRA.sub("", text).strip()
+    return EXTRA_MARK.sub("", text).strip()
+
+
+def _extra_variants(
+    row, variants: list[str], numbers: dict[str, str], specials: str
+) -> set[str]:
+    """Variants in which a question is opt-in for centres: those marked "(extra)";
+    without such a mark, all of them when the specials say "Extra", except those
+    marked "(not extra)"."""
+    marks = {}
+    for index, name in enumerate(variants):
+        match = EXTRA_MARK.search(_cell(row[index]))
+        if match:
+            marks[name] = not match["not"]
+    if any(marks.values()):
+        return {name for name, extra in marks.items() if extra}
+    if specials.lower().startswith("extra"):
+        return {name for name in numbers if marks.get(name, True)}
+    return set()
 
 
 def read_codebook(file) -> Codebook:
@@ -160,12 +199,26 @@ def read_codebook(file) -> Codebook:
             },
         )
 
+    def consultant_texts(row) -> Texts:
+        # Consultant questions have their text in the label ("Text for consultant")
+        return Texts(text=texts(row).label, label={})
+
     sections: list[SectionSpec] = []
     questions: list[QuestionSpec] = []
+    consultant = False
     for index, row in enumerate(rows[2:], start=3):
         row = row + [None] * (len(header) - len(row))
+        variant_cells = [_cell(row[i]).lower() for i in range(len(variants))]
+        if (
+            not _cell(row[item])
+            and variant_cells
+            and all(cell == CONSULTANT_MARK for cell in variant_cells)
+        ):
+            consultant = True
+            continue
         numbers = {name: _number(row[i]) for i, name in enumerate(variants)}
         numbers = {name: number for name, number in numbers.items() if number}
+        row_texts = consultant_texts(row) if consultant else texts(row)
         if _cell(row[item]):
             questions.append(
                 QuestionSpec(
@@ -173,13 +226,10 @@ def read_codebook(file) -> Codebook:
                     code=_cell(row[item]),
                     answer_format=_cell(row[fmt]),
                     specials=_cell(row[specials]),
-                    texts=texts(row),
+                    texts=row_texts,
                     numbers=numbers,
-                    not_extra={
-                        name
-                        for i, name in enumerate(variants)
-                        if NOT_EXTRA.search(_cell(row[i]))
-                    },
+                    extra=_extra_variants(row, variants, numbers, _cell(row[specials])),
+                    consultant=consultant,
                 )
             )
         elif _cell(row[code]):
@@ -190,13 +240,13 @@ def read_codebook(file) -> Codebook:
             questions[-1].options.append(
                 OptionSpec(
                     code=_cell(row[code]),
-                    texts=texts(row),
+                    texts=row_texts,
                     allow_text="allow text" in option_specials,
                     exclusive="exclusive" in option_specials,
                 )
             )
-        elif numbers and texts(row).en:
-            sections.append(SectionSpec(row=index, numbers=numbers, texts=texts(row)))
+        elif numbers and row_texts.en and not consultant:
+            sections.append(SectionSpec(row=index, numbers=numbers, texts=row_texts))
     if problems:
         raise CodebookImportError(problems)
     return Codebook(variants=variants, sections=sections, questions=questions)
@@ -207,13 +257,30 @@ def _norm(text: str) -> str:
     return re.sub(r"[\s\"“”„.]+", " ", text).strip()
 
 
+#: The codes that mean the same in every question ("Fixed Codes" in the workbook),
+#: by their text there; conditions may name them so after an option was reworded.
+FIXED_CODES = {
+    "other": "96",
+    "i don't want to say": "97",
+    "i'm not sure": "98",
+    "missing": "99",
+}
+
+
 def _option_codes(question: QuestionSpec, value: str) -> list[str]:
-    """Codes of the options a value of a condition names, by text."""
+    """Codes of the options a value of a condition names, by text, or by the text
+    of a fixed code."""
     wanted = _norm(value)
     exact = [o.code for o in question.options if _norm(o.texts.en) == wanted]
     if exact:
         return exact
-    return [o.code for o in question.options if _norm(o.texts.en).startswith(wanted)]
+    starting = [
+        o.code for o in question.options if _norm(o.texts.en).startswith(wanted)
+    ]
+    if starting:
+        return starting
+    fixed = FIXED_CODES.get(wanted)
+    return [o.code for o in question.options if o.code == fixed]
 
 
 @dataclass
@@ -335,8 +402,22 @@ def import_variant(
     sections = {
         s.numbers[variant]: s for s in codebook.sections if variant in s.numbers
     }
-    questions = [q for q in codebook.questions if variant in q.numbers]
+    questions = [
+        q for q in codebook.questions if variant in q.numbers and not q.consultant
+    ]
+    consultant_questions = [
+        q for q in codebook.questions if variant in q.numbers and q.consultant
+    ]
     problems = []
+    for question in consultant_questions:
+        fmt = question.answer_format.lower()
+        if fmt in CHOICE_FORMATS and not question.options:
+            problems.append(f"Row {question.row}: {question.code} has no options")
+        elif fmt not in CHOICE_FORMATS and fmt not in (LONG_TEXT_FORMAT, TAGS_FORMAT):
+            problems.append(
+                f"Row {question.row}: consultant question {question.code} has the "
+                f"unknown format '{question.answer_format}'"
+            )
     for question in questions:
         section_number, _ = _position(question.numbers[variant])
         if section_number not in sections:
@@ -358,7 +439,7 @@ def import_variant(
             )
         elif fmt in CHOICE_FORMATS and not question.options:
             problems.append(f"Row {question.row}: {question.code} has no options")
-    codes = [q.code for q in questions]
+    codes = [q.code for q in questions + consultant_questions]
     for code in sorted({c for c in codes if codes.count(c) > 1}):
         problems.append(f"{code} is asked twice in {variant}")
     if problems:
@@ -464,7 +545,25 @@ def import_variant(
                 f"  {spec.code} shown for {' AND '.join(str(c) for c in clauses)}"
             )
 
-        if consultant_source is not None:
+        if consultant_questions:
+            for order, spec in enumerate(consultant_questions):
+                if spec.answer_format.lower() == TAGS_FORMAT:
+                    report.append(
+                        f"  consultant {spec.code}: tags are the visit's tags, "
+                        "not a question"
+                    )
+                    continue
+                question = _create_consultant_question(spec, questionnaire, order)
+                report.append(
+                    f"  consultant {spec.code} ({question.format}, "
+                    f"{question.options.count()} options)"
+                )
+            if consultant_source is not None:
+                report.append(
+                    f"  consultant questions from the workbook, not copied from "
+                    f"'{consultant_source.name}'"
+                )
+        elif consultant_source is not None:
             copied = _copy_consultant_questions(consultant_source, questionnaire)
             report.append(
                 f"  {copied} consultant questions copied from '{consultant_source.name}'"
@@ -505,8 +604,7 @@ def _create_question(
         format=answer_format,
         validation=validation,
         order=order,
-        extra_for_centers=spec.specials.lower() == "extra"
-        and variant not in spec.not_extra,
+        extra_for_centers=variant in spec.extra,
         **_translated("question_text", spec.texts.text),
         **_translated("label", spec.texts.label),
     )
@@ -527,6 +625,37 @@ def _create_question(
                 for lang in languages
             },
         )
+    for order_index, option in enumerate(spec.options):
+        question.options.create(
+            code=option.code,
+            order=order_index,
+            allow_text=option.allow_text,
+            exclusive=option.exclusive,
+            **_translated("text", option.texts.text),
+            # The label column of an option is what the consultant sees
+            **_translated("text_for_consultant", option.texts.label),
+        )
+    return question
+
+
+def _create_consultant_question(
+    spec: QuestionSpec, questionnaire: Questionnaire, order: int
+) -> ConsultantQuestion:
+    fmt = spec.answer_format.lower()
+    if fmt == LONG_TEXT_FORMAT:
+        answer_format = QuestionFormats.LONG_TEXT
+    else:
+        plain, with_text = CHOICE_FORMATS[fmt]
+        answer_format = with_text if any(o.allow_text for o in spec.options) else plain
+    question = questionnaire.consultant_questions.create(
+        code=spec.code,
+        format=answer_format,
+        order=order,
+        **_translated("question_text", spec.texts.text),
+    )
+    if fmt == LONG_TEXT_FORMAT:
+        # Text is stored as the text of option 1, as for open text
+        question.options.create(code="1", text="", allow_text=True, order=0)
     for order_index, option in enumerate(spec.options):
         question.options.create(
             code=option.code,

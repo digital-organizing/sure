@@ -26,13 +26,13 @@ class Command(BaseCommand):
             default="BIRTHCOUNTRY",
             help="Code of an existing client question whose drop-down list (e.g. the "
             "countries) is copied to questions of the format 'Single selection from "
-            "list'. Default: BIRTHCOUNTRY.",
+            "list'; the longest list is taken. Default: BIRTHCOUNTRY.",
         )
         parser.add_argument(
             "--consultant-from",
             type=int,
-            help="ID of a questionnaire whose consultant questions are copied; the "
-            "workbook has none.",
+            help="ID of a questionnaire whose consultant questions are copied, when "
+            "the workbook has none.",
         )
         parser.add_argument(
             "--location",
@@ -48,11 +48,13 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        list_source = (
+        # The longest list, e.g. the one where Kosovo was added; the newest of equals
+        list_source = max(
             ClientOption.objects.filter(question__code=options["list_from"])
             .exclude(choices_en=[])
-            .order_by("-question__section__questionnaire_id")
-            .first()
+            .order_by("-question__section__questionnaire_id"),
+            key=lambda option: len(getattr(option, "choices_en", None) or []),
+            default=None,
         )
         consultant_source = None
         if options["consultant_from"]:

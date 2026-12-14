@@ -25,6 +25,11 @@ WORKBOOK_2027 = (
     Path(settings.BASE_DIR)
     / "docs/remap-2026/SURE_Questions_in_all_languages_2027-01-01.xlsx"
 )
+#: The same with translations, labels and consultant questions (14 Dec 2026)
+WORKBOOK_2027_TRANSLATED = (
+    Path(settings.BASE_DIR)
+    / "docs/remap-2026/SURE_Codebook_Questions_in_all_languages_2027.xlsx"
+)
 
 # The same order in every language, as in the app
 COUNTRIES_EN = ["Switzerland", "Austria", "France", "Germany", "Italy", "Liechtenstein"]
@@ -508,4 +513,254 @@ class TestImportWorkbook2027(CodebookImportTestCase):
         self.assertEqual(
             vct["RESIDENCECOUNTRY"].options.get().choices_en[0],  # ty: ignore[missing-attribute]
             "Switzerland",
+        )
+
+
+class TestConsultantPartAndExtraMarks(CodebookImportTestCase):
+    """The layout of the translated workbook: "(extra)" per variant, labels for the
+    consultant, a block of consultant questions, fixed codes in conditions."""
+
+    ROWS = [
+        ["1", "1", None, None, None, None, "About you", "About", "Über dich", "Über"],
+        # "(extra)" in VCT only, the specials only say it depends
+        [
+            "1_01",
+            "1_01",
+            "INSURANCE",
+            None,
+            "Single choice",
+            "Extra (depending on questionnaire)",
+            "Insured?",
+            "Insurance",
+            "\u2064Versichert?",
+            "Versicherung",
+        ],
+        [None, None, None, 1, None, "-", "Yes", "Insured", "Ja", "Versichert"],
+        [
+            None,
+            None,
+            None,
+            0,
+            None,
+            "-",
+            "No",
+            "Not insured",
+            "Nein",
+            "Nicht versichert",
+        ],
+        [
+            None,
+            None,
+            None,
+            97,
+            None,
+            "-",
+            "I don't want to answer.",
+            None,
+            "Keine Antwort.",
+            None,
+        ],
+        [
+            "1_02",
+            "1_02",
+            "WHY",
+            None,
+            "Single choice",
+            "Conditional: INSURANCE ≠ Yes BUT ≠ I don't want to say.",
+            "Why not?",
+            None,
+            "Warum nicht?",
+            None,
+        ],
+        [None, None, None, 1, None, "-", "Too expensive", None, "Zu teuer", None],
+        ["CONSULTANT", "CONSULTANT", None, None, None, None, None, None, None, None],
+        [
+            "1",
+            "1",
+            "CONSULTANT_reminder",
+            None,
+            "Single choice",
+            "-",
+            None,
+            "Next screening:",
+            None,
+            "Nächstes Screening:",
+        ],
+        [None, None, None, 1, None, "-", None, "2 weeks", None, "2 Wochen"],
+        [None, None, None, 96, None, "Allow text", None, "Other", None, "Anderes"],
+        [
+            "n/a",
+            "1",
+            "CONSULTANT_mobility",
+            None,
+            "Single choice",
+            "-",
+            None,
+            "Mobility:",
+            None,
+            "Mobilität:",
+        ],
+        [None, None, None, 0, None, None, None, "Staying", None, "Bleibt"],
+        [
+            "1",
+            "1",
+            "CONSULTANT_remarks",
+            None,
+            "Long text field",
+            "-",
+            None,
+            "Internal remarks:",
+            None,
+            "Interne Bemerkungen:",
+        ],
+        ["1", "1", "CONSULTANT_tags", None, "Tags", "-", None, "Tags:", None, "Tags:"],
+    ]
+
+    def setUp(self):
+        super().setUp()
+        rows = [list(row) for row in self.ROWS]
+        rows[1][0] = "1_01 (extra)"
+        self.workbook = workbook_bytes(rows)
+
+    def run_import(self, variant):
+        self.workbook.seek(0)
+        return import_variant(
+            read_codebook(self.workbook),
+            variant,
+            f"{variant} 2027",
+            list_source=self.countries,
+            consultant_source=self.existing,
+            commit=True,
+        )
+
+    def test_extra_only_where_marked(self):
+        self.run_import("VCT")
+        self.run_import("APIS")
+        insurance = {
+            q.section.questionnaire.name: q.extra_for_centers
+            for q in ClientQuestion.objects.filter(code="INSURANCE")
+        }
+        self.assertEqual(insurance, {"VCT 2027": True, "APIS 2027": False})
+
+    def test_labels_and_hidden_characters(self):
+        self.run_import("VCT")
+        question = ClientQuestion.objects.get(code="INSURANCE")
+        self.assertEqual(
+            (question.question_text_de, question.label_de),  # ty: ignore[missing-attribute]
+            ("Versichert?", "Versicherung"),
+        )
+        self.assertEqual(
+            list(
+                question.options.order_by("order").values_list(
+                    "code", "text_for_consultant_en", "text_for_consultant_de"
+                )
+            ),
+            [
+                ("1", "Insured", "Versichert"),
+                ("0", "Not insured", "Nicht versichert"),
+                ("97", "", ""),
+            ],
+        )
+
+    def test_condition_names_a_fixed_code_by_its_old_text(self):
+        report = self.run_import("VCT")
+        self.assertNotIn("WARNING", "\n".join(report))
+        why = ClientQuestion.objects.get(code="WHY")
+        self.assertEqual(sorted(o.code for o in why.show_for_options.all()), ["0"])
+
+    def test_consultant_questions_from_the_workbook(self):
+        report = self.run_import("APIS")
+        questionnaire = Questionnaire.objects.get(name="APIS 2027")
+        questions = {
+            q.code: q for q in questionnaire.consultant_questions.order_by("order")
+        }
+        self.assertEqual(
+            list(questions),
+            ["CONSULTANT_reminder", "CONSULTANT_mobility", "CONSULTANT_remarks"],
+        )
+        reminder = questions["CONSULTANT_reminder"]
+        self.assertEqual(
+            (reminder.format, reminder.question_text_de),  # ty: ignore[missing-attribute]
+            ("single choice + open text field", "Nächstes Screening:"),
+        )
+        self.assertEqual(
+            list(
+                reminder.options.order_by("order").values_list(
+                    "code", "text_en", "text_de", "allow_text"
+                )
+            ),
+            [("1", "2 weeks", "2 Wochen", False), ("96", "Other", "Anderes", True)],
+        )
+        remarks = questions["CONSULTANT_remarks"]
+        self.assertEqual(remarks.format, "long text field")
+        self.assertEqual(
+            list(remarks.options.values_list("code", "allow_text")), [("1", True)]
+        )
+        self.assertIn(
+            "  consultant CONSULTANT_tags: tags are the visit's tags, not a question",
+            report,
+        )
+        # Not in VCT, and nothing copied from the existing questionnaire
+        self.run_import("VCT")
+        self.assertEqual(
+            list(
+                Questionnaire.objects.get(name="VCT 2027")
+                .consultant_questions.order_by("order")
+                .values_list("code", flat=True)
+            ),
+            ["CONSULTANT_reminder", "CONSULTANT_remarks"],
+        )
+
+
+class TestImportWorkbook2027Translated(CodebookImportTestCase):
+    """The translated workbook of 14 Dec 2026 imports in all its variants."""
+
+    def test_variants(self):
+        expected = {"VCT": (47, 8), "OutreachMSM": (34, 8), "APIS": (32, 9)}
+        for variant, (client, consultant) in expected.items():
+            output = io.StringIO()
+            call_command(
+                "import_codebook",
+                str(WORKBOOK_2027_TRANSLATED),
+                variant=variant,
+                name=f"{variant} 2027",
+                commit=True,
+                stdout=output,
+            )
+            report = output.getvalue().splitlines()
+            self.assertEqual(report[-1], "Saved.")
+            self.assertFalse([line for line in report if "WARNING" in line])
+            questionnaire = Questionnaire.objects.get(name=f"{variant} 2027")
+            self.assertEqual(
+                ClientQuestion.objects.filter(
+                    section__questionnaire=questionnaire
+                ).count(),
+                client,
+            )
+            self.assertEqual(questionnaire.consultant_questions.count(), consultant)
+
+        insurance = {
+            q.section.questionnaire.name: q.extra_for_centers
+            for q in ClientQuestion.objects.filter(code="HEALTHINSURANCE")
+        }
+        self.assertEqual(
+            insurance,
+            {"VCT 2027": True, "OutreachMSM 2027": True, "APIS 2027": False},
+        )
+        vct = {
+            q.code: q
+            for q in ClientQuestion.objects.filter(
+                section__questionnaire__name="VCT 2027"
+            )
+        }
+        self.assertEqual(vct["HIVNEG_PROTECTION_2027"].format, "multiple choice")
+        self.assertEqual(
+            sorted(o.code for o in vct["PARTNERSGENDER"].show_for_options.all()),
+            ["1", "2", "3", "4"],
+        )
+        self.assertTrue(vct["GENDER"].question_text_de)  # ty: ignore[missing-attribute]
+        self.assertTrue(
+            ConsultantQuestion.objects.filter(
+                questionnaire__name="APIS 2027", code="CONSULTANT_mobility"
+            ).exists()
         )

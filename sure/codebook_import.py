@@ -55,7 +55,8 @@ CONSULTANT_MARK = "consultant"
 TAGS_FORMAT = "tags"
 LONG_TEXT_FORMAT = "long text field"
 LIST_FORMAT = "single selection from list"
-NUMBER_FORMATS = {"four-digit number": r"^\d{4}$", "five-digit number": r"^\d{5}$"}
+#: Input masks of the frontend (PrimeVue InputMask, 9 = a digit), stored as `validation`
+NUMBER_FORMATS = {"four-digit number": "9999", "five-digit number": "99999"}
 CHOICE_FORMATS = {
     "single choice": (
         QuestionFormats.SINGLE_CHOICE,

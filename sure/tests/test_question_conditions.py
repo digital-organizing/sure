@@ -57,7 +57,7 @@ class TestQuestionConditions(TestCase):
             section=section,
             code="IMMIGRATIONYEAR",
             format="open text field",
-            validation=r"^\d{4}$",
+            validation="9999",
             order=2,
         )
         ClientOption.objects.create(question=self.year, code="1", allow_text=True)

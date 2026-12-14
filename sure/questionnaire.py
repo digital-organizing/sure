@@ -32,7 +32,7 @@ def map_answer_format(answer_format: str) -> tuple[str, str]:
     """Map the answer format from the excel file to the internal representation."""
     answer_format = answer_format.strip().lower()
     if answer_format == FOUR_DIGIT_NUMBER:
-        return QuestionFormats.OPEN_TEXT, r"^\d{4}$"
+        return QuestionFormats.OPEN_TEXT, "9999"
 
     if answer_format == DROPDOWN:
         return QuestionFormats.SINGLE_CHOICE_WITH_TEXT, ""
@@ -182,7 +182,8 @@ EXPORT_FORMATS = {
     QuestionFormats.OPEN_TEXT: "Open text",
     QuestionFormats.LONG_TEXT: "Long text field",
 }
-VALIDATION_FORMATS = {r"^\d{4}$": "Four-digit number", r"^\d{5}$": "Five-digit number"}
+#: `validation` is the input mask of the frontend, 9 stands for a digit
+VALIDATION_FORMATS = {"9999": "Four-digit number", "99999": "Five-digit number"}
 NO_SPECIALS = "-"
 EXPORT_COLUMNS = ["Nr", "Item", "Code", "Format", "Specials"]
 

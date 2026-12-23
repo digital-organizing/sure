@@ -4,13 +4,17 @@ import io
 from typing import Any
 
 import polars as pl
+from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth.models import Group
 from django.db.models.query import QuerySet
 from django.http import HttpResponse
 from django.http.request import HttpRequest
 from django.shortcuts import redirect
+from django.template.defaultfilters import linebreaksbr
 from django.urls import URLPattern, path
+from django.utils.html import format_html, format_html_join
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from modeltranslation.admin import TabbedTranslationAdmin
 from simple_history.admin import SimpleHistoryAdmin
@@ -19,6 +23,7 @@ from unfold.decorators import action
 
 from core.admin import ScopedChoicesMixin
 from labor.models import LocationToLab
+from sure.reminder import reminder_message
 from tenants.account import reset_2fa, send_2fa_reset_mail, send_reset_mail
 from tenants.models import (
     Advertisement,
@@ -30,6 +35,7 @@ from tenants.models import (
     Tenant,
 )
 from tenants.views import ConsultantInviteView
+from texts.translate import translate
 
 
 class LocationToLabInline(ScopedChoicesMixin, TabularInline):
@@ -81,6 +87,7 @@ class LocationAdmin(
                     "address",
                     "phone_number",
                     "reminder_text",
+                    "reminder_sms_preview",
                     "done_instructions",
                 ),
             },
@@ -98,6 +105,46 @@ class LocationAdmin(
             },
         ),
     )
+
+    readonly_fields = ("reminder_sms_preview",)
+
+    def get_form(self, request, obj=None, **kwargs):
+        """Show the general reminder text above the location's own, per language."""
+        form = super().get_form(request, obj, **kwargs)
+        for language, _name in settings.LANGUAGES:
+            field = form.base_fields.get(f"reminder_text_{language}")
+            if field is not None:
+                field.help_text = format_html(
+                    "{}<br>{}<br><em>{}</em>",
+                    field.help_text,
+                    gettext(
+                        "The reminder SMS starts with this text, yours follows on a new line:"
+                    ),
+                    linebreaksbr(translate("reminder-notification", language)),
+                )
+        return form
+
+    @admin.display(description=_("Reminder SMS preview"))
+    def reminder_sms_preview(self, obj: Location | None) -> str:
+        """The reminder SMS as clients get it, in each language, as last saved."""
+        if obj is None or obj.pk is None:
+            return gettext("Save the location to see the reminder SMS.")
+        return format_html(
+            "<p>{}</p><table>{}</table>",
+            gettext(
+                "As clients get it in each language, with the text saved above. "
+                "Without a text in a language, the English one is used."
+            ),
+            format_html_join(
+                "",
+                '<tr><th style="padding:.5em 1em .5em 0;vertical-align:top">{}</th>'
+                '<td style="padding:.5em 0">{}</td></tr>',
+                (
+                    (name, linebreaksbr(reminder_message(obj, language)))
+                    for language, name in settings.LANGUAGES
+                ),
+            ),
+        )
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Location]:
         if getattr(request.user, "is_superuser", False):

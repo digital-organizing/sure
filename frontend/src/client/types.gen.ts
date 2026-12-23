@@ -204,6 +204,36 @@ export type ClientQuestionSchema = {
      * Options
      */
     options: Array<ClientOptionSchema>;
+    /**
+     * Conditions
+     */
+    conditions: Array<QuestionConditionSchema>;
+};
+
+/**
+ * QuestionConditionSchema
+ *
+ * Shown when the answer to `depends_on` selects one of `option_codes` or chose
+ * one of `entries` of its list (in all languages); with `negate`, when it does
+ * neither. Without an answer, no condition holds.
+ */
+export type QuestionConditionSchema = {
+    /**
+     * Depends On
+     */
+    depends_on: number;
+    /**
+     * Negate
+     */
+    negate: boolean;
+    /**
+     * Option Codes
+     */
+    option_codes: Array<string>;
+    /**
+     * Entries
+     */
+    entries: Array<string>;
 };
 
 /**

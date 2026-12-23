@@ -221,22 +221,39 @@ def get_export_dict(visit: Visit, test_kinds=None):
 
 
 def show_question(question, answers):
+    """Whether the client was shown the question, given the answers before it.
+
+    `answers` maps question codes to records with 'codes', 'texts' (in English)
+    and 'answered'; questions that were not shown are not in it."""
     # Use prefetched show_for_options if available to avoid .exists() query
     show_for_options = question.show_for_options.all()
-    if not show_for_options:
-        return True
+    if show_for_options and not any(
+        _selects(answers.get(option.question.code), {option.code}, set())
+        for option in show_for_options
+    ):
+        return False
 
-    option: ClientOption
-    for option in show_for_options:
-        # answer record in answers dict contains 'codes' list
-        answer = answers.get(option.question.code, None)
-        if not answer:
-            continue
-        # Convert choice integers to strings to match option.code (a CharField)
-        if any(str(choice) == option.code for choice in answer["codes"]):
-            return True
+    for condition in question.conditions.all():
+        answer = answers.get(condition.depends_on.code)
+        if not answer or not answer.get("answered"):
+            return False
+        matched = _selects(
+            answer,
+            {option.code for option in condition.options.all()},
+            set(condition.entries),
+        )
+        if matched == condition.negate:
+            return False
+    return True
 
-    return False
+
+def _selects(answer, option_codes: set[str], entries: set[str]) -> bool:
+    if not answer:
+        return False
+    # Choices are integers, option codes strings
+    return any(str(code) in option_codes for code in answer["codes"]) or any(
+        text in entries for text in answer["texts"]
+    )
 
 
 def get_answer_codes(codes):
@@ -306,6 +323,7 @@ def get_client_answers_export(visit: Visit):
                 answer_record = {
                     "codes": [99],
                     "texts": ["missing"],
+                    "answered": False,
                 }
             else:
                 # Use prefetched options from the question
@@ -317,6 +335,7 @@ def get_client_answers_export(visit: Visit):
                 answer_record = {
                     "codes": answer.choices,
                     "texts": answers_en,
+                    "answered": bool(answer.choices),
                 }
 
             answers[question.code] = answer_record

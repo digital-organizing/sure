@@ -432,7 +432,7 @@ class TestQuestionnaireExport(TestCase):
             code="BIRTHYEAR",
             question_text="What is your year of birth?",
             format=QuestionFormats.OPEN_TEXT,
-            validation=r"^\d{4}$",
+            validation="9999",
             order=2,
         )
         consultant = self.questionnaire.consultant_questions.create(

@@ -115,3 +115,54 @@ class GenerateCaseBatchTests(TestCase):
         self.assertFalse([name for name in names if name.startswith("/")])
         for row in (2, 3, 4):
             self.assertRegex(sheet_xml, rf'<c r="C{row}"[^>]*vm="\d+"')
+
+
+@override_settings(STORAGES=PLAIN_STATICFILES)
+class GenerateCaseBatchTenantAdminTests(TestCase):
+    """Tenant admins have no `add_visit` permission, but may generate batches for
+    their own locations."""
+
+    def setUp(self):
+        owner = User.objects.create_user("owner")
+        self.own = Location.objects.create(
+            tenant=Tenant.objects.create(name="Own", owner=owner), name="Own center"
+        )
+        self.foreign = Location.objects.create(
+            tenant=Tenant.objects.create(name="Foreign", owner=owner), name="Elsewhere"
+        )
+        self.admin = User.objects.create_user("tenantadmin", is_staff=True)
+        self.own.tenant.admins.add(self.admin)
+
+    def _login(self, user):
+        device = TOTPDevice.objects.create(user=user, name="default", confirmed=True)
+        self.client.force_login(user)
+        session = self.client.session
+        session["otp_device_id"] = device.persistent_id
+        session.save()
+
+    def test_tenant_admin_sees_only_own_locations(self):
+        self._login(self.admin)
+
+        response = self.client.get(reverse("admin:sure_visit_generate_batch_view"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            list(response.context["form"].fields["location"].queryset), [self.own]
+        )
+
+    def test_tenant_admin_finds_it_in_the_sidebar(self):
+        self._login(self.admin)
+
+        url = reverse("admin:sure_visit_generate_batch_view")
+        response = self.client.get(url)
+
+        self.assertContains(response, f'href="{url}"')
+        self.assertNotContains(response, reverse("admin:tenants_apitoken_changelist"))
+
+    def test_staff_without_tenant_is_refused(self):
+        staff = User.objects.create_user("staff", is_staff=True)
+        self._login(staff)
+
+        response = self.client.get(reverse("admin:sure_visit_generate_batch_view"))
+
+        self.assertEqual(response.status_code, 403)

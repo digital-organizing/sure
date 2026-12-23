@@ -622,6 +622,9 @@ def _apply_question(resolved: _Resolved, part: str) -> list[str]:
             _clone(option, question_id=copy.pk)
         if isinstance(question, ClientQuestion):
             copy.show_for_options.set(question.show_for_options.all())
+            for condition in question.conditions.all():
+                copied = _clone(condition, question_id=copy.pk)
+                copied.options.set(condition.options.all())
 
     recoded: Counter[tuple[int, int]] = Counter()
     moved = 0

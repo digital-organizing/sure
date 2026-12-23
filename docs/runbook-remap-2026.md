@@ -165,6 +165,23 @@ Done in the evening, following "On the day" below. Prod had no answers after 17:
 Reports: `docs/remap-2026/prod-dry-run-2026-12-11.txt`, `prod-commit-2026-12-11.txt`
 (also `remap-dry-run.txt` and `remap-commit.txt` in `/home/debian/sure/prod`).
 
+### Second release (11 Dec 2026, 22:50)
+
+PR #160 (`b32a78cc`) brought two fixes found during the checks, tested on staging
+first, no migrations:
+
+- a drop-down left on its placeholder ("Please select:") is stored as no answer and
+  exports as 99 (#157); the backend also drops such answers from browsers still
+  running the old frontend. Staging: `SUF-7dnjntu` without a country exports
+  `BIRTHCOUNTRY` 99, `SUF-711vxi8` with Switzerland exports 1 "Switzerland".
+- the visit export gets a sheet "Codebook <questionnaire>" per exported
+  questionnaire after the visits, which stay on `Sheet1` (#158)
+
+`migrate`: no migrations to apply; prod answers as before. At every start gunicorn
+logs `Control server error: [Errno 30] Read-only file system: '/home/app/.gunicorn'`
+(gunicorn 26.2, which came with the first release tonight; June's had 26.0):
+harmless, see "After the switch".
+
 ## On the day
 
 Write down the times, you need them for the checks afterwards.
@@ -302,15 +319,72 @@ the consultant or the client, or correct them in the admin.
   - `CONSULTANT_tags` is the visit's `tags` column in the visit export, not a question
   - text: Outreach `PARTNERSMEETING_2026` 3 says "LGBTQ+ community centre", the
     codebook "LGBTQ+ centre"
-- **To do:** add a codebook sheet to the visit export (the questionnaires in the
-  layout of `questionnaires_workbook` in `sure/questionnaire.py`), so an export
-  explains its own codes.
-- **To do:** `BIRTHCOUNTRY` stores the placeholder "Please select:" as the answer
-  text when no country is chosen (one option, code 1, the country is the text). On
-  11 Dec 2026, 969 of 24,109 answers held it, the first from 3 Jan 2026; in the visit
-  export they look like an answer (code 1) but are missing (99). Not caused by the
-  recode. Fix the frontend so the placeholder does not count as an answer, and agree
-  with AHS how to clean up the stored ones.
+- Done 11 Dec 2026: the visit export has a codebook sheet per questionnaire (#158).
+- `BIRTHCOUNTRY` stored the placeholder "Please select:" as the answer text when no
+  country was chosen (one option, code 1, the country is the text). On 11 Dec 2026,
+  969 of 24,109 answers held it, the first from 3 Jan 2026; in the visit export they
+  look like an answer (code 1) but are missing (99). Not caused by the recode.
+  Fixed for new answers on 11 Dec 2026 (#157). **Open:** agree with AHS whether the
+  stored ones are cleaned up (deleting those answers makes them export as 99).
 - Fix the typos in the questionnaire texts in the admin ("collegue", "Gender
   idenity"). Text changes are fine, but codes of answered options must not be changed
   in the admin any more: a change of meaning gets a new code.
+- gunicorn on prod logs a control server error at every start, because the container
+  is read-only. Point its control socket to the tmpfs `/tmp` or turn it off in the
+  `command` of `/home/debian/sure/prod/docker-compose.yml`. Staging runs granian and
+  does not have it.
+
+## 2027 questionnaires
+
+`SURE_Questions_in_all_languages_2027-01-01.xlsx` (AHS, in `docs/remap-2026/`)
+describes the client questionnaires for 2027 in three variants side by side: VCT,
+OutreachMSM and APIS. `manage.py import_codebook` creates one questionnaire per
+variant from it (`sure/codebook_import.py` describes the layout). Without
+`--commit` it only reports what it would create; with it, everything is created in
+one transaction.
+
+```bash
+# the container is read-only, /tmp is a tmpfs: stream the file in (again after every deploy)
+docker compose exec -T web sh -c "cat > /tmp/q2027.xlsx" < SURE_Questions_in_all_languages_2027-01-01.xlsx
+docker compose exec -T web python manage.py import_codebook /tmp/q2027.xlsx \
+  --variant VCT --name "VCT 2027" --consultant-from <questionnaire ID> \
+  --location <location ID> [--location …] [--commit]
+```
+
+- The workbook has no consultant questions; `--consultant-from` copies them from an
+  existing questionnaire. There is no APIS questionnaire yet, staging copies VCT's.
+- The country lists are copied from the existing `BIRTHCOUNTRY` option
+  (`--list-from`); the lists have the same order in every language.
+- A new questionnaire comes last in the list consultants choose from when they
+  create a case, the default stays the same.
+- Conditions on the entry of a list ("RESIDENCECOUNTRY = Switzerland") and several
+  conditions together (AND) are `ClientQuestionCondition`s (#161, migration 0065):
+  edited in the admin on the client question under "Conditions", evaluated in the
+  client form, the recap, the consultant view and the visit export. A question whose
+  condition refers to an unanswered question is not shown, also for "≠".
+
+### Staging (11 Dec 2026)
+
+Imported with the release of #161 (`6c3174cc`): VCT 2027 (ID 15, consultant questions
+from VCT Form), OutreachMSM 2027 (16, from Outreach gbMSM), APIS 2027 (17, from VCT
+Form), each for all four staging locations. 47, 34 and 32 client questions; the
+conditions of `IMMIGRATIONYEAR`, `EMIGRATIONYEAR`, `POSTCODE_4` and `POSTCODE_5`
+were checked in the browser. A first import without these conditions was deleted.
+
+### Open points for AHS before prod
+
+The import warns about these, they are imported as the workbook says:
+
+- `HIVNEG_PROTECTION_2027` and `PREP_SIDEEFFECTS` are "Single choice", but their
+  text says "Multiple answers possible" and they have an "Exclusive" option
+- `HEALTHCAREACCESS_REASON` (APIS) is "Single choice", but says "Multiple answers
+  possible"
+- `PARTNERSMEETING_2027` 2 still has the typo "collegue"
+- the consultant questions of APIS, if APIS should differ from VCT
+
+### Prod, later
+
+Merging `dev` into `main` brings migration 0065 and the importer to prod; it changes
+nothing in the existing questionnaires. Import on prod only after AHS settled the
+points above: stream the workbook in, dry run per variant, check the report, then
+`--commit` with the test location "1-d/o Teststelle" first.

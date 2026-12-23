@@ -69,6 +69,17 @@ class ClientOptionSchema(ModelSchema):
         ]
 
 
+class QuestionConditionSchema(Schema):
+    """Shown when the answer to `depends_on` selects one of `option_codes` or chose
+    one of `entries` of its list (in all languages); with `negate`, when it does
+    neither. Without an answer, no condition holds."""
+
+    depends_on: int
+    negate: bool
+    option_codes: list[str]
+    entries: list[str]
+
+
 class ClientQuestionSchema(ModelSchema):
     class Meta:
         model = ClientQuestion
@@ -91,6 +102,20 @@ class ClientQuestionSchema(ModelSchema):
     @staticmethod
     def resolve_options(question: ClientQuestion) -> list[ClientOption]:
         return list(question.options.all())
+
+    conditions: list[QuestionConditionSchema]
+
+    @staticmethod
+    def resolve_conditions(question: ClientQuestion) -> list[QuestionConditionSchema]:
+        return [
+            QuestionConditionSchema(
+                depends_on=condition.depends_on_id,
+                negate=condition.negate,
+                option_codes=[option.code for option in condition.options.all()],
+                entries=condition.entries_in_all_languages(),
+            )
+            for condition in question.conditions.all()
+        ]
 
 
 class SectionSchema(ModelSchema):

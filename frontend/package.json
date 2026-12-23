@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@primeuix/themes": "^2.0.3",
-    "@primevue/forms": "^4.5.4",
+    "@primevue/forms": "4.5.4",
     "@sentry/vite-plugin": "^5.1.0",
     "@sentry/vue": "^10.36.0",
     "@vueuse/core": "^14.1.0",
@@ -32,7 +32,7 @@
     "markdown-it": "^14.1.0",
     "pinia": "^3.0.4",
     "primeicons": "^7.0.0",
-    "primevue": "^4.5.4",
+    "primevue": "4.5.4",
     "qrcode": "^1.5.4",
     "sanitize-html": "^2.17.0",
     "vue": "^3.5.27",
@@ -41,7 +41,7 @@
   "devDependencies": {
     "@hey-api/openapi-ts": "^0.99.0",
     "@playwright/test": "^1.58.0",
-    "@primevue/auto-import-resolver": "^4.5.4",
+    "@primevue/auto-import-resolver": "4.5.4",
     "@tsconfig/node22": "^22.0.5",
     "@types/chroma-js": "^3.1.2",
     "@types/jsbarcode": "^3.11.4",

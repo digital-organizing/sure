@@ -39,7 +39,26 @@ export const userAnswersStore = defineStore('answers', () => {
     answers.value.answers = answers.value.answers.filter((a) => a.questionId !== questionId)
     // Add new answer
     answers.value.answers.push(answer)
+    removeHiddenAnswers()
     saveAnswers()
+  }
+
+  // A question hidden by a changed answer loses its answer, so it is neither
+  // submitted nor keeps the questions that depend on it visible. Repeated until
+  // nothing changes, since removing one answer can hide further questions.
+  const removeHiddenAnswers = () => {
+    if (!schema.value) return
+    const questions = schema.value.sections.flatMap((section) => section.client_questions)
+    let removed = true
+    while (removed) {
+      const hidden = new Set(
+        questions
+          .filter((question) => getAnswerForQuestion(question.id!) && !isQuestionVisible(question))
+          .map((question) => question.id!),
+      )
+      removed = hidden.size > 0
+      answers.value.answers = answers.value.answers.filter((a) => !hidden.has(a.questionId))
+    }
   }
 
   const isOptionSelected = (optionId: number) => {

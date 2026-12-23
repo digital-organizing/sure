@@ -56,13 +56,21 @@ def download_visit_export(request, pk):
     return redirect(redirect_url)
 
 
+def can_generate_batch(user) -> bool:
+    return user.is_active and (user.is_superuser or user.tenants.exists())
+
+
 class GenerateCaseBatchView(UnfoldModelAdminViewMixin, FormView):
     """Admin view for generating batches of cases."""
 
     title = "Generate Case Batch"
-    permission_required = ("sure.add_visit",)
     form_class = GenerateCaseBatchForm
     template_name = "admin/sure/generate_batch.html"
+
+    def has_permission(self) -> bool:
+        """Superusers and tenant admins; the form only offers the admin's own
+        locations, questionnaires and tags."""
+        return can_generate_batch(self.request.user)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()

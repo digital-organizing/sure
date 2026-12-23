@@ -407,9 +407,13 @@ UNFOLD = {
                 "collapsible": False,
                 "items": [
                     {
-                        "title": "Tenants",
-                        "icon": "apartment",
-                        "link": reverse_lazy("admin:tenants_tenant_changelist"),
+                        "title": "Generate Batch",
+                        "icon": "layers",
+                        "link": reverse_lazy("admin:sure_visit_generate_batch_view"),
+                        # Superusers and tenant admins (see GenerateCaseBatchView)
+                        "permission": lambda request: (
+                            request.user.is_superuser or request.user.tenants.exists()
+                        ),
                     },
                     {
                         "title": "Locations",
@@ -437,11 +441,6 @@ UNFOLD = {
                         "title": "Tags",
                         "icon": "label",
                         "link": reverse_lazy("admin:tenants_tag_changelist"),
-                    },
-                    {
-                        "title": "API Tokens",
-                        "icon": "vpn_key",
-                        "link": reverse_lazy("admin:tenants_apitoken_changelist"),
                     },
                     {
                         "title": "SMS Logs",

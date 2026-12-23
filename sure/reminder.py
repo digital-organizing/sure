@@ -2,11 +2,12 @@ import logging
 from datetime import datetime, timedelta
 
 from django.utils import timezone
-from django.utils.translation import activate
+from django.utils.translation import override
 
 from sms.models import SMSCategory
 from sms.service import send_sms
 from sure.models import Visit
+from tenants.models import Location
 from texts.translate import translate
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,17 @@ def get_reminder_date(visit: Visit) -> datetime | None:
     return reminder_answer.created_at + duration
 
 
+def reminder_message(location: Location, language: str) -> str:
+    """The reminder SMS as a client of this location gets it in this language.
+
+    The general text comes first, the location's text (if any) on a new line.
+    """
+    with override(language):
+        base_text = translate("reminder-notification")
+        location_text = location.reminder_text
+    return f"{base_text}\n{location_text}" if location_text else base_text
+
+
 def send_reminder(visit: Visit):
     if visit.case.location.hospital_mode:
         logger.info(
@@ -73,13 +85,8 @@ def send_reminder(visit: Visit):
             visit.case.location_id,
         )
         return
-    activate(visit.case.language)
-    base_text = translate("reminder-notification")
-    location_text = visit.case.location.reminder_text
-
     phone_number = visit.case.connection.client.contact.phone_number
-
-    message = f"{base_text}\n{location_text}" if location_text else base_text
+    message = reminder_message(visit.case.location, visit.case.language)
 
     send_sms(phone_number, message, visit.case.location, SMSCategory.REMINDER)
 

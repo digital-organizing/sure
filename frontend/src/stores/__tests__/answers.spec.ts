@@ -40,6 +40,18 @@ const immigrationYear = question(4, 'IMMIGRATIONYEAR', {
   ],
 })
 const treatment = question(5, 'HIVPOS_TREATMENT', { show_for_options: [31] })
+// HIV negative → protection → PrEP → questions on PrEP
+const protection = question(6, 'HIVNEG_PROTECTION', {
+  show_for_options: [32],
+  options: [
+    { id: 61, code: '1', text: 'PrEP' },
+    { id: 62, code: '2', text: 'Condoms' },
+  ],
+})
+const prepSideEffects = question(7, 'PREP_SIDEEFFECTS', {
+  show_for_options: [61],
+  options: [{ id: 71, code: '1', text: 'Yes' }],
+})
 
 describe('isQuestionVisible', () => {
   let store: ReturnType<typeof userAnswersStore>
@@ -52,7 +64,15 @@ describe('isQuestionVisible', () => {
       sections: [
         {
           title: 'About you',
-          client_questions: [birthCountry, residenceCountry, hivStatus, immigrationYear, treatment],
+          client_questions: [
+            birthCountry,
+            residenceCountry,
+            hivStatus,
+            immigrationYear,
+            treatment,
+            protection,
+            prepSideEffects,
+          ],
         },
       ],
     } as QuestionnaireSchema)
@@ -89,5 +109,33 @@ describe('isQuestionVisible', () => {
     expect(store.isQuestionVisible(treatment)).toBe(true)
     answer(3, '0', 'No')
     expect(store.isQuestionVisible(treatment)).toBe(false)
+  })
+
+  it('removes the answers of questions a changed answer hides, along the whole chain', () => {
+    answer(3, '0', 'No')
+    answer(6, '1', 'PrEP')
+    answer(7, '1', 'Yes')
+    expect(store.isQuestionVisible(prepSideEffects)).toBe(true)
+
+    answer(3, '1', 'Yes')
+
+    expect(store.isQuestionVisible(protection)).toBe(false)
+    expect(store.isQuestionVisible(prepSideEffects)).toBe(false)
+    expect(store.getAnswerForQuestion(6)).toBeNull()
+    expect(store.getAnswerForQuestion(7)).toBeNull()
+    expect(store.getAnswerForQuestion(3)).not.toBeNull()
+  })
+
+  it('keeps the answers of questions that stay visible', () => {
+    answer(1, '1', 'Germany')
+    answer(2, '1', 'Switzerland')
+    answer(4, '1', '2019')
+    answer(3, '0', 'No')
+
+    expect(store.getAnswerForQuestion(4)).not.toBeNull()
+
+    answer(1, '1', 'Switzerland')
+    expect(store.getAnswerForQuestion(4)).toBeNull()
+    expect(store.getAnswerForQuestion(1)).not.toBeNull()
   })
 })

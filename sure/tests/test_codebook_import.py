@@ -713,10 +713,10 @@ class TestConsultantPartAndExtraMarks(CodebookImportTestCase):
 
 
 class TestImportWorkbook2027Translated(CodebookImportTestCase):
-    """The translated workbook of 14 Dec 2026 imports in all its variants."""
+    """The translated workbook (corrected on 17 Dec 2026) imports in all its variants."""
 
     def test_variants(self):
-        expected = {"VCT": (47, 8), "OutreachMSM": (34, 8), "APIS": (32, 9)}
+        expected = {"VCT": (47, 8), "OutreachMSM": (34, 8), "APIS": (31, 9)}
         for variant, (client, consultant) in expected.items():
             output = io.StringIO()
             call_command(
@@ -747,6 +747,15 @@ class TestImportWorkbook2027Translated(CodebookImportTestCase):
             insurance,
             {"VCT 2027": True, "OutreachMSM 2027": True, "APIS 2027": False},
         )
+        # AHS's copy of 17 Dec 2026 had lost these; English is the fallback language.
+        reasons = ClientQuestion.objects.get(
+            code="HEALTHCAREACCESS_REASON", section__questionnaire__name="APIS 2027"
+        )
+        self.assertEqual(
+            [o.text_en for o in reasons.options.order_by("order")][:2],  # ty: ignore[missing-attribute]
+            ["I don't know where to go.", "I don't have enough money."],
+        )
+        self.assertTrue(all(o.text_en for o in reasons.options.all()))  # ty: ignore[missing-attribute]
         vct = {
             q.code: q
             for q in ClientQuestion.objects.filter(

@@ -182,6 +182,47 @@ logs `Control server error: [Errno 30] Read-only file system: '/home/app/.gunico
 (gunicorn 26.2, which came with the first release tonight; June's had 26.0):
 harmless, see "After the switch".
 
+### Third release (23 Dec 2026, 22:54)
+
+Release PR #167 (`6b8d65bb`) brought #159, #161, #162, #163, #164 and #166 to prod:
+the codebook importer, conditions on list entries and on several questions
+(`ClientQuestionCondition`), the country list sorted per language with Switzerland
+first, input masks for four- and five-digit numbers, and AHS's feedback. The
+feedback changes were:
+
+- a preview of the reminder SMS on the location
+- "Generate Batch" for tenant admins, in the sidebar; "Tenants" and "API Tokens" are
+  only under "All Applications" now
+- the answers of questions that a changed answer hides are removed
+- the privacy title is no longer shown twice
+- the Du-form on the hospital final page
+
+Migrations: `sure/0065` (the table of the conditions), `sure/0066` (help text only)
+and `texts/0008`. The last one removed the bold first line from `client-phone-privacy`
+in all languages, and set the German `client-done-hospital-message` to "Deine Angaben
+wurden übermittelt. Du kannst diese Seite schliessen.". The nightly backup of that
+day (01:18 UTC) had run.
+
+Checked on staging before, with `SUF-kk7cvzx` (VCT Form), `SUF-uh2v36a` (Outreach
+gbMSM) and `SUF-mameeaj` (VCT 2027, Spital Langstrasse):
+
+- the country list and the input masks
+- answers removed along the whole chain HIV negative → PrEP → intake → side effects
+  after switching to positive
+- the hospital final page and the privacy panel
+- the consultant view, the visit export, and the admin as superuser
+
+On prod after the deploy: migrations applied, both texts changed, site and admin
+answer, no errors in the log.
+
+`main` had the PrimeVue pin of #165 (4.5.4), `dev` did not (4.5.5 in the lock
+file). #168 merged `main` back into `dev`, so staging and prod run the same version.
+
+Earlier that evening (22:09–22:13), prod and staging could not be reached. The
+load balancer had been powered off and on from outside, probably by an Infomaniak
+maintenance, and Caddy started before Tailscale. Since then a systemd override
+makes Caddy wait for Tailscale (sure-infra, "The load balancer", PR #6 there).
+
 ## On the day
 
 Write down the times, you need them for the checks afterwards.
@@ -333,26 +374,44 @@ the consultant or the client, or correct them in the admin.
   is read-only. Point its control socket to the tmpfs `/tmp` or turn it off in the
   `command` of `/home/debian/sure/prod/docker-compose.yml`. Staging runs granian and
   does not have it.
+- **Open:** on prod the Portuguese `client-phone-privacy` is the Spanish text
+  ("Utilizamos tus datos personales…"), from before the release of 23 Dec 2026.
+  AHS to send the Portuguese text; it is changed in the admin under Text Entries.
+- **Open:** the CI job `npm-check` fails since mid-December (it passed on 14 Dec,
+  failed on 23 Dec 2026), on `npm audit` advisories for frontend dependencies
+  (`semver`, `minimatch` and others). Not caused by a change in SURE; the
+  dependencies need an update.
+- On staging, "VCT Form" calls the country option "Select from dropdown" and has
+  the typo "ch hab keinen penetrativen Sex"; prod's questionnaires do not.
 
 ## 2027 questionnaires
 
-`SURE_Questions_in_all_languages_2027-01-01.xlsx` (AHS, in `docs/remap-2026/`)
-describes the client questionnaires for 2027 in three variants side by side: VCT,
-OutreachMSM and APIS. `manage.py import_codebook` creates one questionnaire per
-variant from it (`sure/codebook_import.py` describes the layout). Without
-`--commit` it only reports what it would create; with it, everything is created in
-one transaction.
+AHS's workbook `SURE_Codebook_Questions_in_all_languages_2027.xlsx` (in
+`docs/remap-2026/`) describes the questionnaires for 2027 in three variants side by
+side: VCT, OutreachMSM and APIS, client and consultant questions, in all six
+languages. `manage.py import_codebook` creates one questionnaire per variant from it
+(`sure/codebook_import.py` describes the layout). Without `--commit` it only
+reports what it would create; with it, everything is created in one transaction.
+The first version, `SURE_Questions_in_all_languages_2027-01-01.xlsx`, had no
+consultant questions and is only kept for the tests.
 
 ```bash
 # the container is read-only, /tmp is a tmpfs: stream the file in (again after every deploy)
-docker compose exec -T web sh -c "cat > /tmp/q2027.xlsx" < SURE_Questions_in_all_languages_2027-01-01.xlsx
+docker compose exec -T web sh -c "cat > /tmp/q2027.xlsx && sha256sum /tmp/q2027.xlsx" \
+  < SURE_Codebook_Questions_in_all_languages_2027.xlsx
 docker compose exec -T web python manage.py import_codebook /tmp/q2027.xlsx \
-  --variant VCT --name "VCT 2027" --consultant-from <questionnaire ID> \
-  --location <location ID> [--location …] [--commit]
+  --variant VCT --name "VCT 2027" [--location <location ID> …] [--commit] < /dev/null
 ```
 
-- The workbook has no consultant questions; `--consultant-from` copies them from an
-  existing questionnaire. There is no APIS questionnaire yet, staging copies VCT's.
+- Stream the file in its own `ssh` call, or give every other `docker compose exec`
+  in the same call `< /dev/null`. Otherwise an earlier command reads the input and
+  the file arrives empty: its checksum is then `e3b0c442…`. Compare it with
+  `sha256sum` of the local file.
+- Without `--location` the questionnaire is enabled nowhere and no consultant can
+  choose it. Locations are added later in the admin, on the questionnaire. The
+  importer does not change existing questionnaires.
+- `--consultant-from <questionnaire ID>` copies the consultant questions from an
+  existing questionnaire, for a workbook without them; not needed for this one.
 - The country lists are copied from the existing `BIRTHCOUNTRY` option
   (`--list-from`); the lists have the same order in every language.
 - A new questionnaire comes last in the list consultants choose from when they
@@ -362,29 +421,57 @@ docker compose exec -T web python manage.py import_codebook /tmp/q2027.xlsx \
   edited in the admin on the client question under "Conditions", evaluated in the
   client form, the recap, the consultant view and the visit export. A question whose
   condition refers to an unanswered question is not shown, also for "≠".
+- To import a variant again, delete the old questionnaire first (with its cases, on
+  staging), otherwise there are two with the same name.
 
-### Staging (11 Dec 2026)
+### The corrected workbook (17 Dec 2026)
 
-Imported with the release of #161 (`6c3174cc`): VCT 2027 (ID 15, consultant questions
-from VCT Form), OutreachMSM 2027 (16, from Outreach gbMSM), APIS 2027 (17, from VCT
-Form), each for all four staging locations. 47, 34 and 32 client questions; the
-conditions of `IMMIGRATIONYEAR`, `EMIGRATIONYEAR`, `POSTCODE_4` and `POSTCODE_5`
-were checked in the browser. A first import without these conditions was deleted.
+AHS's corrected version (received twice, as `-1` and `-2`, byte-identical)
+settled the open points of the first import:
 
-### Open points for AHS before prod
+- `HIVNEG_PROTECTION_2027`, `PREP_SIDEEFFECTS` and `HEALTHCAREACCESS_REASON` are
+  "Multiple choice"
+- the typo "collegue" is gone
+- the consultant questions of all variants are in the workbook
 
-The import warns about these, they are imported as the workbook says:
+It also changed texts:
 
-- `HIVNEG_PROTECTION_2027` and `PREP_SIDEEFFECTS` are "Single choice", but their
-  text says "Multiple answers possible" and they have an "Exclusive" option
-- `HEALTHCAREACCESS_REASON` (APIS) is "Single choice", but says "Multiple answers
-  possible"
-- `PARTNERSMEETING_2027` 2 still has the typo "collegue"
-- the consultant questions of APIS, if APIS should differ from VCT
+- the `SUFORM_2027` options 3 and 4 in all languages; in FR and PT the two had been
+  swapped
+- "Ketamin" and "Partner:innen" in DE
+- "Your health care" as a section title
 
-### Prod, later
+`SEXUALITY` is no longer asked in APIS, and `GENITALS` is marked "(extra)" per
+variant (same result).
 
-Merging `dev` into `main` brings migration 0065 and the importer to prod; it changes
-nothing in the existing questionnaires. Import on prod only after AHS settled the
-points above: stream the workbook in, dry run per variant, check the report, then
-`--commit` with the test location "1-d/o Teststelle" first.
+AHS's copy had lost the English texts of the eight `HEALTHCAREACCESS_REASON` options
+(APIS). They were put back from the previous version, so the repository's copy
+differs from AHS's in exactly these eight cells (H189–H196). A test checks them;
+tell AHS, so their next version keeps them.
+
+### Staging (23 Dec 2026)
+
+The questionnaires of the first import (18–20, after an earlier 15–17) and their
+24 test cases were deleted. The corrected workbook was imported as VCT 2027 (ID
+24), OutreachMSM 2027 (25) and APIS 2027 (26), each for all four staging locations
+(3, 4, 5, 6):
+
+| Questionnaire | Client questions | Consultant questions | Conditions |
+|---|---|---|---|
+| VCT 2027 | 47 | 8 | 6 |
+| OutreachMSM 2027 | 34 | 8 | 6 |
+| APIS 2027 | 31 | 9 | 6 |
+
+There were no warnings from the importer. The only "WARNINGS" in the output are
+Django's general system check (`axes.W006`).
+
+### Prod (23 Dec 2026, after the release)
+
+The dry runs gave the same report as on staging, apart from the locations.
+Imported **without locations**: VCT 2027 (ID 8), OutreachMSM 2027 (9) and APIS
+2027 (10), same numbers as on staging. "VCT" and "Outreach gbqMSM/TSM" are
+unchanged.
+
+Next, when 2027 starts: in the admin, add "1-d/o Teststelle" to the questionnaire
+and fill in one test form there. Then add the real locations, and decide per
+location whether the 2026 questionnaire stays enabled next to it.
